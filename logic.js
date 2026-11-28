@@ -11,6 +11,15 @@
  * Changes made when combining with app.js (22 Nov):
  * - Removed a stray "x`" line in buildSummary() that stopped the file loading.
  * - Added PLACE_LABELS and DEADLINE_LABELS so the summary uses readable text.
+ *
+ * Version 2 (post-pilot, 29 Nov). The v1 rules above are kept unchanged.
+ * Added, based on pilot data and tester comments:
+ * - getPlan(), validateFocusMinutes(): session planner and custom focus length
+ * - getAdaptiveBreak(), getMicroBreak(): guided, adaptive break routines
+ * - getInsight(): one-sentence result for the "Your break experiment" screen
+ * - "seatedStretch" answer for seated-only users (counted as an active break)
+ * - A separate tip when every break was skipped (v1 mixed it with "stayed seated")
+ * - buildSummary() adds the v2 session numbers when they exist
  */
 (function (root, factory) {
   const api = factory();
@@ -195,8 +204,13 @@
       item => item.taken === true
     );
 
+    // v2: "seatedStretch" (for users who can only do seated moves) counts
+    // as an active break. The pilot (v1) had no such answer.
     const moving = taken.filter(
-      item => item.moved === "walk" || item.moved === "stand"
+      item =>
+        item.moved === "walk" ||
+        item.moved === "stand" ||
+        item.moved === "seatedStretch"
     );
 
     const seated = taken.filter(
@@ -258,8 +272,10 @@
     const mostBreaksSeated =
       stats.seatedBreaks > stats.movingBreaks;
 
+    // v2: skipping every break and sitting through breaks are now
+    // treated as two different situations with different tips.
     const stayedSeated =
-      allBreaksSkipped || mostBreaksSeated;
+      !allBreaksSkipped && mostBreaksSeated;
 
     const shortSleep = session.shortSleep === true;
 
@@ -279,6 +295,13 @@
       });
 
       serviceIds.push("counselling", "caringLeague");
+    }
+
+    if (allBreaksSkipped) {
+      tips.push({
+        id: "allBreaksSkipped",
+        text: "Breaks were hard to take this time. Next session, try the 1-minute micro-break: even standing up for one minute breaks up sitting time."
+      });
     }
 
     if (stayedSeated) {
@@ -355,8 +378,252 @@
       `Focus length: ${Number(session.focusMin)} minutes.`,
       `Study place: ${PLACE_LABELS[normalisePlace(session.place)]}.`,
       `Next deadline: ${DEADLINE_LABELS[normaliseDeadline(session.deadline)]}.`,
+      ...v2SummaryLines(session),
       DISCLAIMER
     ].join("\n");
+  }
+
+  /* ==========================================================
+     VERSION 2 ADDITIONS (post-pilot)
+     ========================================================== */
+
+  // Results from our pilot of version 1 (13 valid CityU testers).
+  // Shown on the results screen as a small reference point.
+  const PILOT_RESULTS = Object.freeze({
+    testers: 13,
+    promptsAccepted: 18,
+    promptsTotal: 27,
+    focusAfterMoving: 3.34,
+    focusAfterSeated: 3.13
+  });
+
+  const MOVES_LABELS = Object.freeze({
+    walk: "I can walk around",
+    desk: "I can stand at my desk",
+    seated: "Seated moves only"
+  });
+
+  const FOCUS_MIN_LIMITS = Object.freeze({ min: 10, max: 90 });
+
+  // Custom focus length: whole minutes from 10 to 90.
+  // The upper limit keeps the main idea of StudyBreak:
+  // longer sessions are fine, but not longer sitting without a break.
+  function validateFocusMinutes(value) {
+    const number = Number(value);
+    if (
+      !Number.isInteger(number) ||
+      number < FOCUS_MIN_LIMITS.min ||
+      number > FOCUS_MIN_LIMITS.max
+    ) {
+      throw new TypeError(
+        "focus length must be a whole number from " +
+          FOCUS_MIN_LIMITS.min + " to " + FOCUS_MIN_LIMITS.max + " minutes."
+      );
+    }
+    return number;
+  }
+
+  // Session planner. goalMinutes = total focus time the student wants
+  // (0 = no limit). Returns how many focus blocks that is.
+  function getPlan(goalMinutes, focusMinutes) {
+    const focus = validateFocusMinutes(focusMinutes);
+    const goal = Number(goalMinutes) || 0;
+    if (goal <= 0) {
+      return { goalMinutes: 0, plannedBlocks: null, text: "No time limit: blocks repeat until you end the session." };
+    }
+    const plannedBlocks = Math.max(1, Math.round(goal / focus));
+    const hours = goal / 60;
+    return {
+      goalMinutes: goal,
+      plannedBlocks,
+      text:
+        "About " + hours + (hours === 1 ? " hour" : " hours") + " of focus = " +
+        plannedBlocks + (plannedBlocks === 1 ? " focus block" : " focus blocks") +
+        " of " + focus + " min, each followed by a moving break."
+    };
+  }
+
+  // ---------- Break steps ----------
+  // Each step: icon, short title, one instruction.
+  const STEP = Object.freeze({
+    stand:     { icon: "🧍", title: "Stand up", text: "Stand up slowly and let your shoulders drop." },
+    shoulders: { icon: "🙆", title: "Shoulder rolls", text: "Roll your shoulders backwards 10 times." },
+    reach:     { icon: "🙌", title: "Reach up", text: "Reach both arms up high, then lean gently left and right." },
+    neck:      { icon: "😌", title: "Neck stretch", text: "Tilt one ear towards your shoulder for 10 seconds, then switch." },
+    eyes:      { icon: "👀", title: "Eye rest (20-20-20)", text: "Look at something at least 6 metres away for 20 seconds." },
+    water:     { icon: "💧", title: "Refill your water", text: "Walk to the water fountain or kitchen and refill your bottle." },
+    walk:      { icon: "🚶", title: "Walk", text: "Walk down the corridor and back at an easy pace." },
+    stairs:    { icon: "🪜", title: "Take the stairs", text: "Walk up or down one floor, then come back." },
+    room:      { icon: "🚶", title: "Walk around the room", text: "Walk a few slow laps around your room." },
+    calves:    { icon: "🦶", title: "Calf raises", text: "Rise onto your toes and down again, 15 times." },
+    breathe:   { icon: "🌬️", title: "Slow breathing", text: "Breathe in for 4 counts and out for 6. Repeat 5 times." },
+    wrists:    { icon: "✋", title: "Wrists and hands", text: "Stretch your wrists, then open and close your hands 10 times." },
+    ankles:    { icon: "🦵", title: "Ankle circles", text: "Lift one foot and circle the ankle 10 times, then switch." },
+    twist:     { icon: "🔄", title: "Seated twist", text: "Sit tall and gently twist to each side for 10 seconds." },
+    recharge:  { icon: "🍎", title: "Recharge", text: "Have a healthy snack or get some fresh air." }
+  });
+
+  // Two variants per routine, so breaks do not repeat every time.
+  const ROUTINES = Object.freeze({
+    desk:   [["stand", "shoulders", "reach", "eyes"], ["stand", "neck", "calves", "eyes"]],
+    room:   [["stand", "reach", "room", "eyes"], ["stand", "room", "calves", "shoulders"]],
+    walk:   [["stand", "walk", "water", "eyes"], ["stand", "stairs", "water", "shoulders"]],
+    seated: [["shoulders", "neck", "wrists", "ankles", "eyes"], ["twist", "shoulders", "ankles", "eyes"]],
+    long:   [["stand", "walk", "water", "recharge", "reach", "eyes"]]
+  });
+
+  const ROUTINE_TEXT = Object.freeze({
+    desk: "Stand up and stretch quietly at your desk.",
+    room: "Stand up, stretch gently, and walk around the room.",
+    walk: "Take a short walk and refill your water.",
+    seated: "Seated-friendly moves you can do at your desk.",
+    long: "You have studied for about 2 hours. Time for a longer moving break."
+  });
+
+  const LONG_BREAK_AFTER_MIN = 100; // about every 2 hours of focus
+
+  function normaliseMoves(moves) {
+    const value = String(moves || "walk").trim().toLowerCase();
+    if (value === "walk" || value === "desk" || value === "seated") return value;
+    throw new TypeError('moves must be "walk", "desk", or "seated".');
+  }
+
+  // Splits the break into equal steps (in seconds).
+  function buildSteps(stepIds, minutes) {
+    const totalSeconds = Math.round(minutes * 60);
+    const each = Math.floor(totalSeconds / stepIds.length);
+    return stepIds.map((id, index) => ({
+      ...STEP[id],
+      id,
+      seconds: index === stepIds.length - 1 ? totalSeconds - each * (stepIds.length - 1) : each
+    }));
+  }
+
+  /*
+    Adaptive break (v2). Context:
+      place, deadline              - same as v1
+      moves                        - "walk" | "desk" | "seated"
+      minutesSinceLongBreak        - focus minutes since the last long break
+      hour                         - current hour, 0-23
+      overwhelmStart               - 1-5
+      lastMoved                    - answer after the previous break (or null)
+      breakNumber                  - 1, 2, 3 ... (used to rotate activities)
+    The v1 rule (place + deadline) still decides the normal break length.
+  */
+  function getAdaptiveBreak(context) {
+    const ctx = context || {};
+    const place = normalisePlace(ctx.place);
+    const close = isDeadlineClose(ctx.deadline);
+    const moves = normaliseMoves(ctx.moves);
+    const hour = Number.isInteger(ctx.hour) ? ctx.hour : 12;
+    const breakNumber = Math.max(1, Number(ctx.breakNumber) || 1);
+    const base = getBreakSuggestion(place, ctx.deadline);
+
+    const longBreak = Number(ctx.minutesSinceLongBreak) >= LONG_BREAK_AFTER_MIN;
+    const lateNight = hour >= 23 || hour < 5;
+    const stressed = Number(ctx.overwhelmStart) >= 4;
+    const canWalk = moves === "walk";
+
+    // Which kind of routine? (Boolean rules)
+    let routine;
+    if (moves === "seated") routine = "seated";
+    else if (longBreak && canWalk) routine = "long";
+    else if (moves === "desk") routine = "desk";
+    else if (place === "library" && close) routine = "desk";
+    else if (place === "dorm" && close) routine = "room";
+    else routine = "walk";
+
+    let minutes = base.minutes;
+    if (longBreak) minutes = close ? Math.max(minutes, 8) : Math.max(minutes, 12);
+
+    const variants = ROUTINES[routine];
+    let stepIds = variants[(breakNumber - 1) % variants.length].slice();
+
+    // Late at night: no stairs, keep it quiet.
+    if (lateNight) stepIds = stepIds.map(id => (id === "stairs" ? "walk" : id));
+    // High overwhelm at the start: add a calming step before the last one.
+    if (stressed && !stepIds.includes("breathe")) stepIds.splice(stepIds.length - 1, 0, "breathe");
+
+    const notes = [];
+    if (longBreak) notes.push("Longer break: you have focused for about 2 hours.");
+    if (lateNight) notes.push("It's late. Consider planning a stopping time so you can sleep.");
+    if (ctx.lastMoved === "seated" && moves !== "seated") {
+      notes.push("Last break you stayed seated. Even one minute of standing helps.");
+    }
+
+    // Keep the exact v1 sentence when v1 would have given the same routine.
+    const usesV1Text = !longBreak && moves === "walk";
+
+    return {
+      kind: longBreak ? "long" : "normal",
+      routine,
+      minutes,
+      text: usesV1Text ? base.text : ROUTINE_TEXT[routine],
+      notes,
+      steps: buildSteps(stepIds, minutes),
+      resetsLongBreak: longBreak
+    };
+  }
+
+  // Offered after "Not now": a 1-minute break that is easy to say yes to.
+  function getMicroBreak(moves) {
+    const seatedOnly = normaliseMoves(moves) === "seated";
+    const stepIds = seatedOnly ? ["shoulders", "neck"] : ["stand", "reach"];
+    return {
+      kind: "micro",
+      routine: seatedOnly ? "seated" : "desk",
+      minutes: 1,
+      text: "A 1-minute micro-break.",
+      notes: [],
+      steps: buildSteps(stepIds, 1),
+      resetsLongBreak: false
+    };
+  }
+
+  // One sentence for the "Your break experiment" screen (Boolean rules).
+  function getInsight(session) {
+    const s = getBreakStats(session || {});
+    const m = s.averageFocusMoving;
+    const st = s.averageFocusSeated;
+
+    if (s.breaksPrompted === 0) {
+      return "You ended before your first break. Try a longer session to see how breaks affect your focus.";
+    }
+    if (s.breaksTaken === 0) {
+      return "You skipped every break this time. The 1-minute micro-break is an easy way to start.";
+    }
+    if (m !== null && st !== null) {
+      if (m > st) return "Your focus was higher after moving breaks (" + m + " vs " + st + ").";
+      if (m < st) return "This time your focus was higher after seated breaks (" + st + " vs " + m + "). One session is a small sample, so try again.";
+      return "Your focus was the same after moving and seated breaks (" + m + ").";
+    }
+    if (m !== null && s.seatedBreaks === 0) {
+      return "Every break you rated was an active break. Your average focus afterwards: " + m + " out of 5.";
+    }
+    if (st !== null && s.movingBreaks === 0) {
+      return "You stayed seated in your breaks. Next time, try standing for just one minute and compare your focus.";
+    }
+    return "Keep using moving breaks to see what helps your focus.";
+  }
+
+  function v2SummaryLines(session) {
+    const lines = [];
+    if (Number.isInteger(session.blocksDone)) {
+      lines.push(`Focus blocks completed: ${session.blocksDone}.`);
+    }
+    if (Number.isFinite(session.focusMinutesDone)) {
+      lines.push(`Total focus time: ${Math.round(session.focusMinutesDone)} minutes.`);
+    }
+    if (Number(session.goalMinutes) > 0) {
+      lines.push(`Session plan: ${Number(session.goalMinutes) / 60} hours.`);
+    }
+    if (session.moves) {
+      try { lines.push(`Moves: ${MOVES_LABELS[normaliseMoves(session.moves)]}.`); } catch (e) { /* ignore */ }
+    }
+    if (Number.isInteger(session.pauses)) {
+      lines.push(`Pauses: ${session.pauses}.`);
+    }
+    return lines;
   }
 
   return Object.freeze({
@@ -368,6 +635,17 @@
     CITYU_SERVICES,
     SAFETY_BOX_TEXT,
     DISCLAIMER,
-    FORM_URL
+    FORM_URL,
+    // v2
+    getPlan,
+    validateFocusMinutes,
+    getAdaptiveBreak,
+    getMicroBreak,
+    getInsight,
+    PILOT_RESULTS,
+    MOVES_LABELS,
+    PLACE_LABELS,
+    DEADLINE_LABELS,
+    FOCUS_MIN_LIMITS
   });
 });

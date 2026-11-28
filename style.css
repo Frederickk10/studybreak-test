@@ -1,381 +1,611 @@
 /*
-  StudyBreak — style.css
-  CS1102 group project (CityUHK)
-
-  Design goals:
-  - Calm colours (soft green-grey background, muted teal buttons)
-  - Large, tap-friendly buttons and answer options (at least 48px tall)
-  - Readable font and good colour contrast
-  - "Mobile first": the basic styles are for phones; the @media rule
-    near the bottom adjusts the layout for wider screens.
+  StudyBreak v2 — style.css
+  Calm sage-green theme that matches our slides and video.
+  Mobile first. Supports dark mode and "reduce motion".
 */
 
-
-/* ---------- 1. Colour palette ----------
-   CSS variables (custom properties) store each colour once, so we can
-   change the whole theme by editing just these lines.
-   All text colours were chosen to have strong contrast on their background. */
+/* ---------- 1. Colours and sizes (CSS variables) ---------- */
 :root {
-  --bg: #f3f6f4;            /* page background: very soft grey-green */
-  --card: #ffffff;          /* background of the main content box */
-  --text: #1f2d2b;          /* main text: dark green-grey */
-  --muted: #4d5f5b;         /* secondary text (notes, tagline) */
-  --primary: #2f6f68;       /* main buttons: muted teal */
-  --primary-dark: #245751;  /* main button when hovered */
-  --primary-soft: #e3efec;  /* light teal: selected answer background */
-  --border: #c9d6d2;        /* borders of answer options */
-  --focus: #1c5d99;         /* keyboard focus outline: blue */
-  --error: #a3261d;         /* error message text: dark red */
-  --support-bg: #fff4e0;    /* support box background: soft amber */
+  --bg: #f4f6ee;
+  --surface: #ffffff;
+  --surface-2: #eef3e4;
+  --text: #232b1f;
+  --muted: #56614f;
+  --primary: #4f6b2f;          /* buttons, rings (white text passes WCAG AA) */
+  --primary-dark: #3c5323;
+  --primary-soft: #e3ebd3;
+  --on-primary: #ffffff;
+  --sage: #8ba05e;             /* same green as the slides */
+  --seated: #7b8da1;           /* blue-grey for seated breaks */
+  --border: #d5ddc6;
+  --focus-ring: #1c5d99;
+  --error: #9b2c1f;
+  --support-bg: #fff4e0;
   --support-border: #c98a1b;
+  --shadow: 0 1px 2px rgba(35, 43, 31, 0.06), 0 6px 20px rgba(35, 43, 31, 0.06);
+  --radius: 16px;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-head: ui-serif, "New York", Georgia, "Times New Roman", serif;
+  color-scheme: light;
 }
 
-
-/* ---------- 2. Basic page setup ---------- */
-
-/* box-sizing: border-box means padding is counted INSIDE an element's
-   width, which makes sizes easier to predict */
-* {
-  box-sizing: border-box;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141912;
+    --surface: #1d2419;
+    --surface-2: #252f20;
+    --text: #e7eddf;
+    --muted: #a8b39e;
+    --primary: #a6c27a;
+    --primary-dark: #bcd494;
+    --primary-soft: #2e3a25;
+    --on-primary: #132010;
+    --sage: #a6c27a;
+    --seated: #9fb0c3;
+    --border: #36422e;
+    --focus-ring: #8cc4ff;
+    --error: #ff9b8c;
+    --support-bg: #3a2f1a;
+    --support-border: #d9a441;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.25);
+    color-scheme: dark;
+  }
 }
 
-/* IMPORTANT: makes sure anything with the "hidden" attribute is really
-   hidden, even if another rule below gives it a display value.
-   app.js relies on this to show one screen at a time. */
-[hidden] {
-  display: none !important;
-}
+/* ---------- 2. Base ---------- */
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  /* System fonts: already on every device, so nothing to download */
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-               "Helvetica Neue", Arial, sans-serif;
-  font-size: 1.125rem;      /* 18px: a little larger than default for easy reading */
+  font-family: var(--font-body);
+  font-size: 18px;
   line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
 }
 
-/* Header at the top of every page */
-.site-header {
-  text-align: center;
-  padding: 1.5rem 1rem 0.5rem;
+h1, h2, h3 {
+  font-family: var(--font-head);
+  line-height: 1.2;
+  margin: 0 0 0.5rem;
+}
+h2 { font-size: 1.6rem; color: var(--primary); }
+h3 { font-size: 1.2rem; }
+h2:focus { outline: none; }
+
+p { margin: 0 0 0.75rem; }
+a { color: var(--primary); text-underline-offset: 2px; }
+
+:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
 }
 
-.site-header h1 {
-  margin: 0;
-  font-size: 1.75rem;
-  color: var(--primary);
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0.5rem;
+  background: var(--surface);
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  z-index: 100;
 }
+.skip-link:focus { left: 0.5rem; }
 
-.tagline {
-  margin: 0.25rem 0 0;
-  color: var(--muted);
-}
-
-/* The main content box: centred, with a maximum width so lines of
-   text don't get too long on big screens */
 main {
   max-width: 40rem;
-  margin: 1rem auto 2rem;
-  padding: 0 1rem;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
 }
 
-.screen {
-  background: var(--card);
-  border-radius: 1rem;
-  padding: 1.5rem 1.25rem;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-}
+[hidden] { display: none !important; }
 
-h2 {
-  margin-top: 0;
-  font-size: 1.5rem;
-}
-
-h3 {
-  font-size: 1.2rem;
-  margin: 1.5rem 0 0.5rem;
-}
-
-/* Headings get focus from app.js (for screen readers) when a screen
-   appears. They are not clickable, so we don't show an outline on them. */
-h2:focus {
-  outline: none;
-}
-
-
-/* ---------- 3. Questions and answer options ---------- */
-
-fieldset {
-  border: none;      /* remove the default box around each question */
-  margin: 0 0 1.5rem;
-  padding: 0;
-}
-
-legend {
-  font-weight: 600;
-  margin-bottom: 0.5rem;
-  padding: 0;
-}
-
-/* Options are stacked in a column by default (good for phones) */
-.options {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-/* Each answer is a large box the student can tap anywhere on */
-.option {
+/* ---------- 3. Header, banner and progress stepper ---------- */
+.topbar {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1rem 1rem 0.5rem;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
-  min-height: 3rem;          /* 48px: recommended minimum tap size */
-  padding: 0.6rem 0.9rem;
-  border: 2px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--card);
-  cursor: pointer;
 }
+.brand { display: flex; align-items: center; gap: 0.6rem; }
+.brand h1 { font-size: 1.5rem; margin: 0; color: var(--text); }
+.tagline { font-size: 0.85rem; color: var(--muted); margin: 0; }
 
-.option:hover {
-  border-color: var(--primary);
-}
+.logo { width: 44px; height: 44px; flex: none; }
+.logo-track { fill: none; stroke: var(--primary-soft); stroke-width: 8; }
+.logo-arc { fill: none; stroke: var(--primary); stroke-width: 8; stroke-linecap: round; }
+.logo-figure { fill: none; stroke: var(--primary); stroke-width: 4; stroke-linecap: round; }
+.logo-figure-fill { fill: var(--primary); }
 
-/* Make the radio circle itself bigger and teal */
-.option input[type="radio"] {
-  width: 1.25rem;
-  height: 1.25rem;
-  margin: 0;
-  flex-shrink: 0;            /* stop the circle from being squashed */
-  accent-color: var(--primary);
-}
-
-/* Highlight the chosen answer.
-   :has() means "an .option that contains a checked radio button".
-   (Older browsers ignore this rule; the radio circle still shows the choice.) */
-.option:has(input:checked) {
-  border-color: var(--primary);
-  background: var(--primary-soft);
+.support-btn {
+  font: inherit;
+  font-size: 0.9rem;
   font-weight: 600;
-}
-
-
-/* ---------- 4. Buttons ---------- */
-
-.btn {
-  display: block;
-  width: 100%;               /* full width on phones = easy to tap */
-  min-height: 3.25rem;
-  margin-top: 0.75rem;
-  padding: 0.75rem 1.25rem;
-  border-radius: 0.75rem;
-  font: inherit;             /* use the same font as the page */
-  font-weight: 600;
-  cursor: pointer;
-}
-
-/* Main action (Start, Start break, Continue...) */
-.btn-primary {
-  background: var(--primary);
-  color: #ffffff;
-  border: 2px solid var(--primary);
-}
-
-.btn-primary:hover {
-  background: var(--primary-dark);
-  border-color: var(--primary-dark);
-}
-
-/* Secondary action (Not now, End session, Copy summary) */
-.btn-secondary {
-  background: var(--card);
   color: var(--primary);
-  border: 2px solid var(--primary);
+  background: var(--surface);
+  border: 2px solid var(--primary-soft);
+  border-radius: 999px;
+  padding: 0.5rem 0.9rem;
+  min-height: 44px;
+  cursor: pointer;
+  white-space: nowrap;
 }
+.support-btn:hover { border-color: var(--primary); }
 
-.btn-secondary:hover {
-  background: var(--primary-soft);
-}
-
-/* Two buttons side by side (on wider screens; see section 7) */
-.button-row {
-  display: flex;
-  flex-direction: column;
-}
-
-/* Visible outline when moving around with the keyboard (Tab key).
-   :focus-visible only shows it for keyboard users, not on every tap. */
-.btn:focus-visible,
-.option:has(input:focus-visible),
-a:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
-
-/* ---------- 5. Timer screens ---------- */
-
-.timer {
-  font-size: 4.5rem;
-  font-weight: 700;
+.test-banner {
+  max-width: 40rem;
+  margin: 0 auto 0.5rem;
+  padding: 0.4rem 1rem;
+  background: #fde68a;
+  color: #3d2f00;
+  font-size: 0.85rem;
+  font-weight: 600;
   text-align: center;
-  margin: 1rem 0;
-  color: var(--primary);
-  /* tabular-nums: every digit has the same width, so the timer
-     doesn't "jump" left and right as the numbers change */
-  font-variant-numeric: tabular-nums;
+  border-radius: 8px;
 }
 
-.neutral-line {
+.stepper { max-width: 40rem; margin: 0 auto; padding: 0 1rem; }
+.stepper ol {
+  list-style: none;
+  margin: 0.25rem 0 1rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.35rem;
+}
+.stepper li {
+  font-size: 0.78rem;
+  font-weight: 600;
   color: var(--muted);
+  text-align: center;
+  padding-top: 0.45rem;
+  border-top: 4px solid var(--border);
+  transition: color 0.3s, border-color 0.3s;
+}
+.stepper li.done { border-top-color: var(--sage); }
+.stepper li.current { color: var(--primary); border-top-color: var(--primary); }
+
+/* ---------- 4. Screens and cards ---------- */
+.screen {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 1.5rem 1.25rem;
+  animation: screen-in 0.35s ease-out;
+}
+@keyframes screen-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
 }
 
-/* The suggested activity on the break prompt */
-.suggestion {
-  background: var(--primary-soft);
-  border-radius: 0.75rem;
+.card {
+  background: var(--surface-2);
+  border-radius: 12px;
   padding: 1rem;
   margin: 1rem 0;
 }
+.lead { color: var(--muted); }
+.hint { font-size: 0.9rem; color: var(--muted); margin-top: 0.5rem; }
+.kicker {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--primary);
+  margin-bottom: 0.25rem;
+}
+.big { font-family: var(--font-head); font-size: 2.4rem; font-weight: 700; margin: 0; line-height: 1.1; }
+.notes { margin: 0.5rem 0 0; padding-left: 1.2rem; color: var(--muted); font-size: 0.95rem; }
+.notes:empty { display: none; }
 
-.suggestion-length {
-  margin: 0 0 0.25rem;
+/* ---------- 5. Forms: chips, options, scales ---------- */
+fieldset { border: 0; padding: 0; margin: 0 0 1.4rem; }
+legend { font-weight: 700; margin-bottom: 0.6rem; padding: 0; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.chip input,
+.option input,
+.scale-item input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.chip span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 1rem;
+  border: 2px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  cursor: pointer;
   font-weight: 600;
+  transition: background 0.2s, border-color 0.2s;
 }
 
-.suggestion-text {
-  margin: 0;
+.options { display: grid; gap: 0.5rem; }
+.options.two { grid-template-columns: 1fr 1fr; }
+.option span {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0.5rem 1rem;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
 }
 
-/* Extra space above "End session" so it isn't tapped by accident */
-.end-session-btn {
-  margin-top: 2rem;
-}
-
-
-/* ---------- 6. Messages, notes and results ---------- */
-
-/* Error message: empty (and takes no space) until app.js adds text */
-.error {
-  color: var(--error);
-  font-weight: 600;
-  margin: 0;
-}
-
-.error:not(:empty) {
-  margin-bottom: 0.5rem;
-}
-
-.pilot-reminder {
-  font-style: italic;
+.scale { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; }
+.scale-item span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 64px;
+  padding: 0.45rem 0.2rem;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  text-align: center;
   color: var(--muted);
+  transition: background 0.2s, border-color 0.2s;
 }
+.scale-item b { font-size: 1.2rem; color: var(--text); }
+.scale-item i { font-style: normal; font-size: 1.3rem; }
 
-.privacy-note {
-  margin-top: 2rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
-  font-size: 0.95rem;
-  color: var(--muted);
+/* Hover, keyboard focus and selected states */
+.chip span:hover, .option span:hover, .scale-item span:hover { border-color: var(--sage); }
+.chip input:focus-visible + span,
+.option input:focus-visible + span,
+.scale-item input:focus-visible + span {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
-
-.privacy-note h3 {
-  margin-top: 0;
-  font-size: 1rem;
-}
-
-/* Support box: warm colour so it stands out, but not alarming red */
-.support-box {
-  background: var(--support-bg);
-  border: 2px solid var(--support-border);
-  border-radius: 1rem;
-  padding: 1rem 1.25rem;
-  margin-bottom: 1rem;
-}
-
-.support-box p {
-  margin: 0;
-}
-
-.support-box a {
+.chip input:checked + span,
+.option input:checked + span,
+.scale-item input:checked + span {
+  border-color: var(--primary);
+  background: var(--primary-soft);
   color: var(--text);
   font-weight: 700;
 }
-
-/* Lists of tips and services on the results screen */
-.tips-list,
-.services-list {
-  padding-left: 1.25rem;
-}
-
-.tips-list li,
-.services-list li {
-  margin-bottom: 0.75rem;
-}
-
-.services-list a {
+.chip input:checked + span::before,
+.option input:checked + span::before {
+  content: "✓";
+  margin-right: 0.4rem;
   color: var(--primary);
-  font-weight: 600;
 }
 
-/* Session summary box */
-.summary {
-  background: var(--bg);
-  border-radius: 0.75rem;
-  padding: 1rem;
-  font-family: inherit;      /* <pre> uses a code font by default; use the normal one */
-  font-size: 1rem;
-  white-space: pre-wrap;     /* keep line breaks, but wrap long lines on phones */
-  overflow-wrap: break-word;
+.custom-focus { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
+.step-btn {
+  width: 48px; height: 48px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1.4rem;
+  cursor: pointer;
+}
+.custom-label { display: flex; align-items: center; gap: 0.4rem; font-weight: 600; }
+.custom-label input {
+  width: 5.5rem;
+  min-height: 48px;
+  font: inherit;
+  font-size: 1.3rem;
+  text-align: center;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
 }
 
-.copy-status {
-  min-height: 1.5rem;        /* reserve space so the page doesn't jump when "Copied!" appears */
-  color: var(--primary);
-  font-weight: 600;
+.plan-preview {
+  background: var(--primary-soft);
+  border-left: 5px solid var(--primary);
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.95rem;
 }
+.plan-preview:empty { display: none; }
+.plan-preview p { margin: 0.15rem 0; }
 
-.disclaimer {
-  margin-top: 1.5rem;
+.error { color: var(--error); font-weight: 600; min-height: 0; }
+.error:empty { display: none; }
+
+/* ---------- 6. Buttons ---------- */
+.btn {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  padding: 0.75rem 1rem;
+  font: inherit;
+  font-weight: 700;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.1s;
+}
+.btn:active { transform: scale(0.98); }
+.btn-primary { background: var(--primary); color: var(--on-primary); border: 2px solid var(--primary); }
+.btn-primary:hover { background: var(--primary-dark); border-color: var(--primary-dark); }
+.btn-secondary { background: var(--surface); color: var(--primary); border: 2px solid var(--primary); }
+.btn-secondary:hover { background: var(--primary-soft); }
+.btn-quiet { background: transparent; color: var(--muted); border: 2px solid transparent; font-weight: 600; }
+.btn-quiet:hover { color: var(--text); text-decoration: underline; }
+
+.controls { display: grid; gap: 0.6rem; margin-top: 1rem; }
+.controls.stack { grid-template-columns: 1fr; }
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1rem;
   font-size: 0.95rem;
   color: var(--muted);
+  cursor: pointer;
+}
+.toggle input { width: 22px; height: 22px; accent-color: var(--primary); }
+
+/* ---------- 7. Timer ring and session progress ---------- */
+.session-progress { margin-bottom: 1rem; }
+.session-progress .bar {
+  height: 10px;
+  background: var(--surface-2);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.session-progress .bar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--sage);
+  border-radius: 999px;
+  transition: width 0.6s ease;
+}
+.session-progress p { font-size: 0.88rem; color: var(--muted); margin: 0.35rem 0 0; }
+
+.ring-wrap { position: relative; width: min(78vw, 290px); margin: 0.5rem auto 1rem; }
+.ring { width: 100%; height: auto; transform: rotate(-90deg); display: block; }
+.ring-track { fill: none; stroke: var(--surface-2); stroke-width: 9; }
+.ring-fill {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 9;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s linear;
+}
+.ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.time {
+  font-size: 3.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+  line-height: 1;
+}
+.ring-caption { color: var(--muted); font-size: 0.9rem; margin: 0.3rem 0 0; }
+.paused .ring-fill { stroke: var(--seated); }
+.paused .time { opacity: 0.6; }
+
+.next-break { text-align: center; color: var(--muted); }
+
+/* ---------- 8. Guided break ---------- */
+.step-card {
   text-align: center;
+  background: var(--primary-soft);
+  border-radius: var(--radius);
+  padding: 1.5rem 1rem;
+}
+.step-card.changed { animation: step-in 0.4s ease-out; }
+@keyframes step-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.step-count { font-size: 0.85rem; font-weight: 700; color: var(--primary); margin: 0; }
+.step-icon { font-size: 4rem; margin: 0.25rem 0; line-height: 1.1; animation: bob 2.4s ease-in-out infinite; }
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.step-card h3 { font-size: 1.5rem; }
+.step-time {
+  font-size: 2rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin: 0.25rem 0 0;
 }
 
+.step-dots { display: flex; justify-content: center; gap: 0.4rem; list-style: none; padding: 0; margin: 1rem 0; }
+.step-dots li { width: 10px; height: 10px; border-radius: 50%; background: var(--border); transition: background 0.3s, transform 0.3s; }
+.step-dots li.done { background: var(--sage); }
+.step-dots li.current { background: var(--primary); transform: scale(1.35); }
 
-/* ---------- 7. Wider screens (tablets and laptops) ----------
-   These rules only apply when the screen is at least 600px wide. */
+.break-total { display: flex; align-items: center; justify-content: center; gap: 0.75rem; color: var(--muted); }
+.break-total p { margin: 0; }
+.break-total strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.ring.small { width: 40px; }
+.ring.small .ring-track, .ring.small .ring-fill { stroke-width: 14; }
+
+/* ---------- 9. Results ---------- */
+.insight {
+  font-family: var(--font-head);
+  font-size: 1.3rem;
+  line-height: 1.35;
+  background: var(--primary-soft);
+  border-radius: 12px;
+  padding: 1rem;
+}
+.tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.6rem; margin: 1rem 0; }
+.tile { background: var(--surface-2); border-radius: 12px; padding: 0.8rem; text-align: center; }
+.tile p { margin: 0; font-size: 0.85rem; color: var(--muted); }
+.tile .tile-num { font-family: var(--font-head); font-size: 1.9rem; font-weight: 700; color: var(--primary); }
+
+.timeline { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
+.timeline li {
+  display: grid;
+  grid-template-columns: 2.2rem 1fr auto;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 0.5rem 0.75rem;
+  border-left: 5px solid var(--border);
+}
+.timeline li.active { border-left-color: var(--sage); }
+.timeline li.seated { border-left-color: var(--seated); }
+.timeline .t-icon { font-size: 1.4rem; text-align: center; }
+.timeline .t-main { font-size: 0.95rem; }
+.timeline .t-main small { display: block; color: var(--muted); }
+.timeline .t-focus { font-weight: 700; font-size: 0.9rem; white-space: nowrap; }
+
+.compare { display: grid; gap: 0.6rem; }
+.compare-row { display: grid; grid-template-columns: 7.5rem 1fr 2.5rem; align-items: center; gap: 0.5rem; }
+.compare-label { font-size: 0.88rem; color: var(--muted); }
+.compare-bar { height: 18px; background: var(--surface); border-radius: 999px; overflow: hidden; }
+.compare-bar span { display: block; height: 100%; width: 0; background: var(--primary); border-radius: 999px; transition: width 0.8s ease; }
+.compare-bar.seated span { background: var(--seated); }
+.compare-value { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+
+.change-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.35rem 0; }
+.change-row small { color: var(--muted); }
+.change-row strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.better { color: var(--primary); }
+.same, .worse { color: var(--muted); }   /* no alarming red on results */
+
+.tips { padding-left: 1.2rem; margin: 0; }
+.tips li { margin-bottom: 0.5rem; }
+
+.service-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+.service {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+}
+.service h4 { font-family: var(--font-head); font-size: 1.1rem; margin: 0 0 0.25rem; }
+.service .when { font-size: 0.85rem; font-weight: 600; color: var(--primary); margin-bottom: 0.4rem; }
+.service p { font-size: 0.95rem; }
+.service .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.service .actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border-radius: 999px;
+  border: 2px solid var(--primary);
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+.service .actions a.call { background: var(--primary); color: var(--on-primary); }
+
+.summary-card summary { cursor: pointer; font-weight: 700; }
+.summary-card pre {
+  white-space: pre-wrap;
+  font-size: 0.85rem;
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 0.75rem;
+  margin: 0.75rem 0 0;
+}
+.status { text-align: center; color: var(--primary); font-weight: 600; margin: 0; }
+.status:empty { display: none; }
+.disclaimer { font-size: 0.85rem; color: var(--muted); text-align: center; margin-top: 1rem; }
+
+/* ---------- 10. Support box and support panel ---------- */
+.support-box {
+  max-width: 38rem;
+  margin: 0 auto 1rem;
+  background: var(--support-bg);
+  border: 2px solid var(--support-border);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+}
+.support-box h2 { font-size: 1.15rem; color: var(--text); }
+.support-box p { margin: 0.2rem 0; font-size: 0.95rem; }
+main .support-box { margin: 0 0 1rem; }
+
+.panel-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 25, 18, 0.55);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 50;
+  animation: fade-in 0.2s ease-out;
+}
+.panel {
+  background: var(--surface);
+  width: 100%;
+  max-width: 40rem;
+  max-height: 92vh;
+  overflow-y: auto;
+  border-radius: 20px 20px 0 0;
+  padding: 1.25rem 1.25rem 2rem;
+  animation: slide-up 0.3s ease-out;
+}
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.close-btn {
+  width: 44px; height: 44px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+.emergency {
+  margin-top: 1rem;
+  background: var(--support-bg);
+  border: 2px solid var(--support-border);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+}
+.emergency p { margin: 0.2rem 0; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slide-up { from { transform: translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* ---------- 11. Privacy and footer ---------- */
+.privacy { margin-top: 1.5rem; font-size: 0.9rem; color: var(--muted); }
+.privacy summary { cursor: pointer; font-weight: 700; color: var(--text); }
+.footer { text-align: center; font-size: 0.8rem; color: var(--muted); padding: 0 1rem 2rem; }
+
+/* ---------- 12. Larger screens ---------- */
 @media (min-width: 600px) {
+  .screen { padding: 2rem; }
+  .controls { grid-template-columns: 1fr 1fr; }
+  .controls.stack { grid-template-columns: 1fr; }
+  .tiles { grid-template-columns: repeat(4, 1fr); }
+  .scale-item span { font-size: 0.8rem; }
+  .panel { border-radius: 20px; margin-bottom: 4vh; }
+  .panel-backdrop { align-items: center; }
+}
 
-  .screen {
-    padding: 2rem;
-  }
-
-  /* 1–5 scales become one row of five boxes */
-  .options.scale {
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-  }
-
-  /* In a row, put the radio circle above its label text */
-  .options.scale .option {
-    flex-direction: column;
-    justify-content: center;
-    text-align: center;
-    gap: 0.35rem;
-    font-size: 1rem;
-  }
-
-  /* Pairs of buttons sit side by side */
-  .button-row {
-    flex-direction: row;
-    gap: 0.75rem;
-  }
-
-  .timer {
-    font-size: 6rem;
+/* ---------- 13. Respect "reduce motion" ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }

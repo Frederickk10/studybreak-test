@@ -1,50 +1,63 @@
 /*
-  StudyBreak — app.js
+  StudyBreak — app.js (version 2)
   CS1102 group project (CityUHK)
 
   This file controls the SCREENS, the TIMERS and the BUTTONS.
-  It does NOT contain the rules (which break to suggest, which tips to show).
-  Those come from logic.js, which must be loaded BEFORE this file.
+  The rules (which break to suggest, which tips to show) are in logic.js,
+  which must be loaded BEFORE this file.
 
-  logic.js puts its functions inside one object called StudyBreakLogic.
-  We call them like this: logic.getBreakSuggestion(...)
-    logic.getBreakSuggestion(place, deadline) -> { minutes, text }
-    logic.getEndResults(session)              -> { tips, services, showSupportBox }
-    logic.buildSummary(session)               -> string
+  What is new in version 2 (after the pilot):
+    - Session planner: total study time (1-5 h or no limit) + custom focus length
+    - Block counter and session progress bar ("Focus block 2 of 5")
+    - Pause / Resume
+    - Progress ring around the timer, time left shown in the tab title
+    - Guided, adaptive moving breaks (step-by-step cards with countdowns)
+    - "Just 1 minute" micro-break option on the break prompt
+    - "Your break experiment" results screen
+    - CityU Support panel that can be opened at any time
+    - Optional "Keep screen on"
+    - Test mode: add ?test to the link and 1 minute lasts 5 seconds
 
   How this file is organised:
-    1. The session object (all the student's answers)
-    2. Finding the HTML elements we need
-    3. Showing one screen at a time
-    4. The countdown timer (uses clock time)
-    5. Getting the student's attention (tab title + beep)
-    6. Form checking (validation)
-    7. The session flow: start -> focus -> prompt -> break -> after-break -> ...
-    8. Ending the session and showing results
-    9. Copy summary and feedback form buttons
-   10. Connecting buttons and forms to the functions above
+    0. Connecting to logic.js and test mode
+    1. The session object
+    2. Finding the HTML elements
+    3. Showing one screen at a time (+ progress stepper)
+    4. The countdown timer (clock time, with pause)
+    5. Getting the student's attention (tab title, beeps, vibration)
+    6. Keep screen on (Wake Lock)
+    7. Form checking (validation)
+    8. Planning the session (start screen)
+    9. The session flow: focus -> prompt -> guided break -> after-break -> ...
+   10. Ending the session and showing "Your break experiment"
+   11. CityU Support panel
+   12. Copy summary and feedback form buttons
+   13. Connecting buttons and forms to the functions above
 */
 
 
 /* ============================================================
-   0. CONNECTING TO logic.js
-   A short name for the object that holds all of logic.js's functions.
-   If logic.js failed to load (for example, because of a typing mistake
-   in it), this explains the problem in the browser console (F12).
+   0. CONNECTING TO logic.js, AND TEST MODE
    ============================================================ */
 const logic = window.StudyBreakLogic;
 if (!logic) {
   console.error("StudyBreak: logic.js did not load. Check it for errors and that it is loaded before app.js.");
 }
 
+// Test mode: open the page as .../studybreak/?test
+// Every "minute" then lasts 5 seconds, so the whole flow can be tested
+// (or screen-recorded) quickly. Normal links are not affected.
+const TEST_MODE = new URLSearchParams(window.location.search).has("test");
+const SPEED = TEST_MODE ? 12 : 1;
+const MS_PER_MINUTE = 60000 / SPEED;
+
 
 /* ============================================================
    1. THE SESSION OBJECT
-   Uses exactly the format agreed with the logic.js teammate.
-   null means "not answered yet".
+   Same format as version 1, plus the new v2 fields at the end.
    ============================================================ */
 const session = {
-  focusMin: null,        // 25 | 45 | 60
+  focusMin: null,        // 10-90 (25 | 45 | 60 or a custom value)
   place: null,           // "library" | "dorm" | "other"
   deadline: null,        // "today" | "3days" | "week" | "none"
   moodStart: null,       // 1-5
@@ -52,71 +65,115 @@ const session = {
   breaks: [],            // one object per break prompt (see below)
   moodEnd: null,         // 1-5
   overwhelmEnd: null,    // 1-5
-  shortSleep: null       // true | false
+  shortSleep: null,      // true | false
+  // v2
+  goalMinutes: 0,        // total focus time planned (0 = no limit)
+  moves: "walk",         // "walk" | "desk" | "seated"
+  blocksDone: 0,         // finished focus blocks
+  focusMinutesDone: 0,   // total minutes of focus (incl. "Not now" time)
+  pauses: 0              // how many times Pause was pressed
 };
 
 /*
-  Each item in session.breaks looks like this:
-    "Not now":         { prompted: true, taken: false, moved: null,  focus: null }
-    Completed break:   { prompted: true, taken: true,  moved: "walk", focus: 4 }
+  Each item in session.breaks:
+    "Not now":       { prompted: true, taken: false, moved: null, focus: null, kind: "normal" }
+    Completed break: { prompted: true, taken: true, moved: "walk", focus: 4, kind: "normal", minutes: 3 }
+  kind is "normal", "long" or "micro". moved is "walk" | "stand" | "seatedStretch" | "seated".
 */
 
-// Extra values app.js needs while running (NOT part of the session object)
-let currentSuggestion = null;  // the { minutes, text } for the current break
-let currentBreak = null;       // the break record being filled in right now
-let promptIsShowing = false;   // true while the break prompt is on screen
-let sessionActive = false;     // true from "Start" until the results screen
+// Values app.js needs while running (not part of the session object)
+let plannedBlocks = null;        // number of blocks in the plan, or null for no limit
+let minutesSinceLongBreak = 0;   // focus minutes since the last long break
+let breakNumber = 0;             // counts break prompts (used to vary activities)
+let currentPlan = null;          // the break plan from logic.js on screen now
+let currentBreak = null;         // the break record being filled in right now
+let lastMoved = null;            // answer after the previous break
+let promptIsShowing = false;     // true while the break prompt is on screen
+let sessionActive = false;       // true from "Start" until the results screen
+
+const SNOOZE_MINUTES = 5;        // "Not now" shows the prompt again after 5 minutes
+const ORIGINAL_TITLE = document.title;
 
 
 /* ============================================================
    2. FINDING THE HTML ELEMENTS
-   We look them up once and keep them in constants.
    ============================================================ */
+const $ = (id) => document.getElementById(id);
+
 const screens = document.querySelectorAll(".screen");
-const supportBox = document.getElementById("support-box");
+const supportBox = $("support-box");
 
-const startForm = document.getElementById("start-form");
-const afterForm = document.getElementById("after-form");
-const endForm = document.getElementById("end-form");
+const startForm = $("start-form");
+const afterForm = $("after-form");
+const endForm = $("end-form");
+const startError = $("start-error");
+const afterError = $("after-error");
+const endError = $("end-error");
 
-const startError = document.getElementById("start-error");
-const afterError = document.getElementById("after-error");
-const endError = document.getElementById("end-error");
+const customFocus = $("custom-focus");
+const customInput = $("custom-focus-input");
+const customHint = $("custom-hint");
+const planPreview = $("plan-preview");
 
-const focusLabel = document.getElementById("focus-label");
-const focusTime = document.getElementById("focus-time");
-const breakTime = document.getElementById("break-time");
-const breakActivity = document.getElementById("break-activity");
-const promptMinutes = document.getElementById("prompt-minutes");
-const promptActivity = document.getElementById("prompt-activity");
+const focusLabel = $("focus-label");
+const focusTime = $("focus-time");
+const focusRing = $("focus-ring");
+const focusRingWrap = $("focus-ring-wrap");
+const focusCaption = $("focus-caption");
+const nextBreak = $("next-break");
+const sessionBarFill = $("session-bar-fill");
+const sessionProgressText = $("session-progress-text");
+const btnPauseFocus = $("btn-pause-focus");
 
-const resultsTips = document.getElementById("results-tips");
-const resultsServices = document.getElementById("results-services");
-const summaryText = document.getElementById("summary-text");
-const copyStatus = document.getElementById("copy-status");
+const promptIntro = $("prompt-intro");
+const promptKind = $("prompt-kind");
+const promptMinutes = $("prompt-minutes");
+const promptActivity = $("prompt-activity");
+const promptNotes = $("prompt-notes");
 
-const ORIGINAL_TITLE = document.title;  // "StudyBreak"
-const SNOOZE_MINUTES = 5;               // "Not now" shows the prompt again after 5 minutes
+const stepCard = $("step-card");
+const stepCount = $("step-count");
+const stepIcon = $("step-icon");
+const stepTitle = $("step-title");
+const stepText = $("step-text");
+const stepTime = $("step-time");
+const stepDots = $("step-dots");
+const breakTime = $("break-time");
+const breakRing = $("break-ring");
+const btnSkipStep = $("btn-skip-step");
+const btnPauseBreak = $("btn-pause-break");
+
+const supportPanel = $("support-panel");
+const copyStatus = $("copy-status");
+const summaryText = $("summary-text");
 
 
 /* ============================================================
-   3. SHOWING ONE SCREEN AT A TIME
+   3. SHOWING ONE SCREEN AT A TIME (+ PROGRESS STEPPER)
    ============================================================ */
-
-// Screens that are part of the study loop. If the student chose 5 for
-// overwhelm at the start, the support box shows on all of them.
-const IN_SESSION_SCREENS = ["screen-focus", "screen-prompt", "screen-break", "screen-after"];
-
-// Set to true by showResults() if getEndResults() says so
+const IN_SESSION_SCREENS = ["screen-focus", "screen-prompt", "screen-break", "screen-after", "screen-goal"];
 let showSupportOnResults = false;
 
+// Which step of the stepper each screen belongs to
+const STEP_OF_SCREEN = {
+  "screen-start": "setup",
+  "screen-focus": "focus",
+  "screen-goal": "focus",
+  "screen-prompt": "break",
+  "screen-break": "break",
+  "screen-after": "break",
+  "screen-end": "results",
+  "screen-results": "results"
+};
+const STEP_ORDER = ["setup", "focus", "break", "results"];
+
 function showScreen(screenId) {
-  // Hide every screen except the one we want
   screens.forEach(function (screen) {
     screen.hidden = (screen.id !== screenId);
   });
 
-  // Decide whether the support box should be visible on this screen
+  // Support box: on session screens if overwhelm at start was 5,
+  // on the results screen if logic.js says so.
   const onSessionScreen = IN_SESSION_SCREENS.includes(screenId);
   if (onSessionScreen && session.overwhelmStart === 5) {
     supportBox.hidden = false;
@@ -126,141 +183,185 @@ function showScreen(screenId) {
     supportBox.hidden = true;
   }
 
-  // Put the tab title back to normal (alerts change it; see section 5)
-  document.title = ORIGINAL_TITLE;
+  // Progress stepper
+  const current = STEP_ORDER.indexOf(STEP_OF_SCREEN[screenId]);
+  document.querySelectorAll(".stepper li").forEach(function (item, index) {
+    item.classList.toggle("current", index === current);
+    item.classList.toggle("done", index < current);
+    if (index === current) item.setAttribute("aria-current", "step");
+    else item.removeAttribute("aria-current");
+  });
 
-  // Scroll to the top and move focus to the new screen's heading, so
-  // screen-reader users hear which screen they are on
+  document.title = ORIGINAL_TITLE;
   window.scrollTo(0, 0);
   const heading = document.querySelector("#" + screenId + " h2");
-  if (heading) {
-    heading.focus();
-  }
+  if (heading) heading.focus();
 }
 
 
 /* ============================================================
-   4. THE COUNTDOWN TIMER (uses CLOCK TIME)
+   4. THE COUNTDOWN TIMER (CLOCK TIME, WITH PAUSE)
 
-   Why clock time? Browsers slow down or pause code in background tabs
-   and on locked phones. If we just subtracted 1 every second, the timer
-   would fall behind. Instead we save the exact END time, and every tick
-   we calculate: remaining = endTime - current time.
-   So even if ticks are delayed, the time shown is always correct.
+   We save the exact END time and every tick calculate
+   remaining = endTime - now, so the timer stays correct even when
+   the browser slows down background tabs.
+   Pause saves the remaining time; Resume sets a new end time.
    ============================================================ */
+const RING_LENGTH = 2 * Math.PI * 54;   // circumference of the ring (r = 54)
 
-let timerEndTime = 0;      // when the countdown finishes (milliseconds since 1970)
-let timerId = null;        // the ID from setInterval, so we can stop it
-let timerDisplay = null;   // which element shows the time
-let timerOnFinish = null;  // what to do when time is up
+const timer = {
+  id: null,
+  endTime: 0,
+  totalMs: 0,
+  remainingMs: 0,
+  paused: false,
+  mode: null,          // "focus" | "snooze" | "break"
+  display: null,       // element that shows m:ss
+  ring: null,          // SVG circle to update
+  titleLabel: "",      // text for the tab title
+  onFinish: null,
+  onTick: null         // optional: called with the elapsed time
+};
 
-// Start a countdown of `minutes`, showing it in `displayElement`,
-// then call `onFinish` when it reaches zero.
-function startCountdown(minutes, displayElement, onFinish) {
-  stopCountdown();  // make sure only one timer runs at a time
+function startCountdown(options) {
+  stopCountdown();
+  timer.totalMs = options.ms;
+  timer.endTime = Date.now() + options.ms;
+  timer.remainingMs = options.ms;
+  timer.paused = false;
+  timer.mode = options.mode;
+  timer.display = options.display;
+  timer.ring = options.ring || null;
+  timer.titleLabel = options.titleLabel || "";
+  timer.onFinish = options.onFinish;
+  timer.onTick = options.onTick || null;
 
-  timerEndTime = Date.now() + minutes * 60 * 1000;
-  timerDisplay = displayElement;
-  timerOnFinish = onFinish;
-
-  tick();                              // show the starting time straight away
-  timerId = setInterval(tick, 500);    // check twice a second (smoother than once)
+  if (timer.ring) timer.ring.style.strokeDasharray = RING_LENGTH;
+  tick();
+  timer.id = setInterval(tick, 250);
 }
 
 function stopCountdown() {
-  if (timerId !== null) {
-    clearInterval(timerId);
-    timerId = null;
+  if (timer.id !== null) {
+    clearInterval(timer.id);
+    timer.id = null;
   }
 }
 
-// Runs every 500 ms while a timer is active
+function pauseCountdown() {
+  if (timer.paused || timer.id === null) return;
+  timer.remainingMs = Math.max(0, timer.endTime - Date.now());
+  timer.paused = true;
+  stopCountdown();
+  session.pauses += 1;
+  document.title = "⏸ Paused – StudyBreak";
+}
+
+function resumeCountdown() {
+  if (!timer.paused) return;
+  timer.paused = false;
+  timer.endTime = Date.now() + timer.remainingMs;
+  tick();
+  timer.id = setInterval(tick, 250);
+}
+
+// How much of the current countdown has passed (pauses not counted)
+function elapsedMs() {
+  const remaining = timer.paused ? timer.remainingMs : Math.max(0, timer.endTime - Date.now());
+  return timer.totalMs - remaining;
+}
+
 function tick() {
-  const msLeft = timerEndTime - Date.now();
+  const msLeft = Math.max(0, timer.endTime - Date.now());
+  timer.remainingMs = msLeft;
+  const shown = formatTime(Math.ceil(msLeft / 1000));
+
+  timer.display.textContent = shown;
+  if (timer.ring) {
+    timer.ring.style.strokeDashoffset = RING_LENGTH * (1 - msLeft / timer.totalMs);
+  }
+  if (timer.onTick) timer.onTick(timer.totalMs - msLeft);
 
   if (msLeft <= 0) {
-    timerDisplay.textContent = "0:00";
     stopCountdown();
-    timerOnFinish();
+    timer.mode = null;
+    timer.onFinish();
     return;
   }
-
-  // Math.ceil rounds UP, so the display shows 25:00 at the start
-  // and 0:01 in the final second (never 0:00 before time is really up)
-  timerDisplay.textContent = formatTime(Math.ceil(msLeft / 1000));
+  // Time left in the tab title, so it is visible from other tabs
+  document.title = shown + " · " + timer.titleLabel + " – StudyBreak";
 }
 
-// Turn a number of seconds into "m:ss", e.g. 299 -> "4:59"
+// Seconds -> "m:ss", e.g. 299 -> "4:59"
 function formatTime(totalSeconds) {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return minutes + ":" + String(seconds).padStart(2, "0");
 }
 
-// When the student comes back to the tab, update the timer immediately
-// instead of waiting for the next (possibly delayed) tick
+// Update straight away when the student comes back to the tab
 document.addEventListener("visibilitychange", function () {
-  if (!document.hidden && timerId !== null) {
-    tick();
-  }
+  if (!document.hidden && timer.id !== null) tick();
+  if (!document.hidden && $("keep-awake").checked) requestWakeLock();
 });
+
+// One Pause/Resume button per timer screen
+function togglePause(button, wrap) {
+  if (timer.paused) {
+    resumeCountdown();
+    button.textContent = "Pause";
+    if (wrap) wrap.classList.remove("paused");
+  } else {
+    pauseCountdown();
+    button.textContent = "▶ Resume";
+    if (wrap) wrap.classList.add("paused");
+  }
+}
+
+function resetPauseButtons() {
+  btnPauseFocus.textContent = "Pause";
+  btnPauseBreak.textContent = "Pause";
+  focusRingWrap.classList.remove("paused");
+}
 
 
 /* ============================================================
    5. GETTING THE STUDENT'S ATTENTION
-   When a timer ends, the tab might be in the background, so we:
-   - change the tab title (visible in the tab bar)
-   - play three clear beeps using the browser's built-in Web Audio API
-   - vibrate the phone (on phones that support it)
+   Tab title + three clear beeps (Web Audio API) + vibration.
    ============================================================ */
-
 let audioContext = null;
 
-// Browsers only allow sound after the user has tapped something,
-// so we prepare the sound system when they tap "Start".
+// Browsers only allow sound after a tap, so we prepare it on "Start".
 function prepareSound() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (AudioCtx && !audioContext) {
-      audioContext = new AudioCtx();
-    }
+    if (AudioCtx && !audioContext) audioContext = new AudioCtx();
   } catch (error) {
-    audioContext = null;  // sound not supported: the app still works without it
+    audioContext = null;  // the app still works without sound
   }
 }
 
-const BEEP_COUNT = 3;        // how many beeps when a timer ends
-const BEEP_GAP = 0.5;        // seconds from the start of one beep to the next
-const BEEP_LENGTH = 0.4;     // seconds each beep lasts
-const BEEP_VOLUME = 0.5;     // 0 to 1 (1 = full volume)
+const BEEP_COUNT = 3;
+const BEEP_GAP = 0.5;      // seconds between the starts of two beeps
+const BEEP_LENGTH = 0.4;   // seconds each beep lasts
+const BEEP_VOLUME = 0.5;   // 0 to 1
 
 function playBeep() {
-  // Vibrate too, on phones that support it (most Android phones; not iPhone)
-  if (navigator.vibrate) {
-    navigator.vibrate([300, 150, 300, 150, 300]);
-  }
-
-  if (!audioContext) {
-    return;
-  }
+  if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
+  if (!audioContext) return;
   try {
-    audioContext.resume();                       // wake it up if the browser paused it
+    audioContext.resume();
     const now = audioContext.currentTime;
-
-    // Play BEEP_COUNT beeps in a row, e.g. "beep - beep - beep"
     for (let i = 0; i < BEEP_COUNT; i++) {
       const startAt = now + i * BEEP_GAP;
-      const oscillator = audioContext.createOscillator();  // makes the tone
-      const volume = audioContext.createGain();            // controls loudness
-      oscillator.type = "sine";                  // smooth tone
-      oscillator.frequency.value = 880;          // pitch in Hz (higher = easier to notice)
-
-      // Start at BEEP_VOLUME, then fade out quickly so there is no "click" sound
+      const oscillator = audioContext.createOscillator();
+      const volume = audioContext.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = 880;
       volume.gain.setValueAtTime(BEEP_VOLUME, startAt);
       volume.gain.exponentialRampToValueAtTime(0.001, startAt + BEEP_LENGTH);
-
       oscillator.connect(volume);
-      volume.connect(audioContext.destination);  // send to the speakers
+      volume.connect(audioContext.destination);
       oscillator.start(startAt);
       oscillator.stop(startAt + BEEP_LENGTH);
     }
@@ -276,40 +377,54 @@ function getAttention(titleText) {
 
 
 /* ============================================================
-   6. FORM CHECKING (VALIDATION)
+   6. KEEP SCREEN ON (Screen Wake Lock API)
+   When a phone screen turns off, the browser pauses the page and the
+   beep cannot play. This optional switch keeps the screen on.
    ============================================================ */
+let wakeLock = null;
 
-// Returns the value of the checked radio button called `name`
-// inside `form`, or null if none is checked.
+async function requestWakeLock() {
+  try {
+    if ("wakeLock" in navigator && sessionActive) {
+      wakeLock = await navigator.wakeLock.request("screen");
+    }
+  } catch (error) {
+    // For example: battery saver is on. The app works without it.
+  }
+}
+
+function releaseWakeLock() {
+  if (wakeLock) {
+    wakeLock.release().catch(function () {});
+    wakeLock = null;
+  }
+}
+
+
+/* ============================================================
+   7. FORM CHECKING (VALIDATION)
+   ============================================================ */
 function getChecked(form, name) {
   const checked = form.querySelector('input[name="' + name + '"]:checked');
   return checked ? checked.value : null;
 }
 
-// Checks that every question in `names` has an answer.
-// If not, shows a message in `errorElement`, moves focus to the first
-// unanswered question, and returns false.
 function allAnswered(form, names, errorElement) {
   const unanswered = names.filter(function (name) {
     return getChecked(form, name) === null;
   });
-
   if (unanswered.length === 0) {
     errorElement.textContent = "";
     return true;
   }
-
   const questionWord = unanswered.length === 1 ? "question" : "questions";
   errorElement.textContent =
     "Please answer every question before continuing (" +
     unanswered.length + " " + questionWord + " left).";
-
-  // Move keyboard focus to the first option of the first unanswered question
   form.querySelector('input[name="' + unanswered[0] + '"]').focus();
   return false;
 }
 
-// Clear an error message as soon as the student answers anything
 function clearErrorOnChange(form, errorElement) {
   form.addEventListener("change", function () {
     errorElement.textContent = "";
@@ -318,42 +433,181 @@ function clearErrorOnChange(form, errorElement) {
 
 
 /* ============================================================
-   7. THE SESSION FLOW
+   8. PLANNING THE SESSION (START SCREEN)
    ============================================================ */
 
-// Step 1: student taps "Start" on the start screen
-function handleStart(event) {
-  event.preventDefault();  // stop the form from reloading the page
+// The focus length the student chose (preset or custom), or null
+function chosenFocusMinutes() {
+  const value = getChecked(startForm, "focusMin");
+  if (value === null) return null;
+  if (value === "custom") return Number(customInput.value);
+  return Number(value);
+}
 
-  const questions = ["focusMin", "place", "deadline", "moodStart", "overwhelmStart"];
-  if (!allAnswered(startForm, questions, startError)) {
-    return;  // stay on the start screen until everything is answered
+function clampCustom(value) {
+  const limits = logic.FOCUS_MIN_LIMITS;
+  const rounded = Math.round(Number(value) || 50);
+  return Math.min(limits.max, Math.max(limits.min, rounded));
+}
+
+function changeCustom(step) {
+  customInput.value = clampCustom(Number(customInput.value) + step);
+  updatePlanPreview();
+}
+
+// Live preview of the plan, e.g. "4 hours = 5 focus blocks of 45 min..."
+function updatePlanPreview() {
+  const isCustom = getChecked(startForm, "focusMin") === "custom";
+  customFocus.hidden = !isCustom;
+  customHint.hidden = !isCustom;
+
+  const focus = chosenFocusMinutes();
+  planPreview.textContent = "";
+  if (focus === null) return;
+
+  let plan;
+  try {
+    plan = logic.getPlan(Number(getChecked(startForm, "goal")), focus);
+  } catch (error) {
+    planPreview.textContent = "Choose a focus length from 10 to 90 minutes.";
+    return;
   }
 
-  // Save the answers. Number() turns text like "25" into the number 25.
-  session.focusMin = Number(getChecked(startForm, "focusMin"));
+  const line1 = document.createElement("p");
+  line1.innerHTML = "<strong>Your plan:</strong> ";
+  line1.appendChild(document.createTextNode(plan.text));
+  planPreview.appendChild(line1);
+
+  const place = getChecked(startForm, "place");
+  const deadline = getChecked(startForm, "deadline");
+  if (place && deadline) {
+    const first = logic.getBreakSuggestion(place, deadline);
+    const line2 = document.createElement("p");
+    line2.textContent = "Breaks: about " + first.minutes + " min, with a longer break about every 2 hours.";
+    planPreview.appendChild(line2);
+  }
+}
+
+// Step 1: student taps "Start studying"
+function handleStart(event) {
+  event.preventDefault();
+
+  const questions = ["focusMin", "place", "deadline", "moodStart", "overwhelmStart"];
+  if (!allAnswered(startForm, questions, startError)) return;
+
+  let focus;
+  try {
+    focus = logic.validateFocusMinutes(chosenFocusMinutes());
+  } catch (error) {
+    startError.textContent = "Please choose a custom focus length from 10 to 90 minutes.";
+    customInput.focus();
+    return;
+  }
+
+  session.focusMin = focus;
   session.place = getChecked(startForm, "place");
   session.deadline = getChecked(startForm, "deadline");
   session.moodStart = Number(getChecked(startForm, "moodStart"));
   session.overwhelmStart = Number(getChecked(startForm, "overwhelmStart"));
+  session.goalMinutes = Number(getChecked(startForm, "goal")) || 0;
+  session.moves = getChecked(startForm, "moves") || "walk";
+  plannedBlocks = logic.getPlan(session.goalMinutes, focus).plannedBlocks;
 
   sessionActive = true;
   prepareSound();
+  if ($("keep-awake").checked) requestWakeLock();
   startFocusBlock();
 }
 
-// Step 2: a focus block counts down the chosen focus time
-function startFocusBlock() {
-  focusLabel.textContent = "Focus time";
-  showScreen("screen-focus");
-  startCountdown(session.focusMin, focusTime, showBreakPrompt);
+
+/* ============================================================
+   9. THE SESSION FLOW
+   ============================================================ */
+
+// Context for logic.getAdaptiveBreak()
+function breakContext(extraFocusMinutes) {
+  return {
+    place: session.place,
+    deadline: session.deadline,
+    moves: session.moves,
+    minutesSinceLongBreak: minutesSinceLongBreak + (extraFocusMinutes || 0),
+    hour: new Date().getHours(),
+    overwhelmStart: session.overwhelmStart,
+    lastMoved: lastMoved,
+    breakNumber: breakNumber + 1
+  };
 }
 
-// Step 3: time is up, so show the break prompt with a suggestion from logic.js
+function addFocusMinutes(minutes) {
+  session.focusMinutesDone += minutes;
+  minutesSinceLongBreak += minutes;
+}
+
+function updateSessionProgress() {
+  const blockNumber = session.blocksDone + 1;
+  if (plannedBlocks) {
+    focusLabel.textContent = "Focus block " + blockNumber + " of " + plannedBlocks;
+    sessionBarFill.style.width = Math.min(100, (session.blocksDone / plannedBlocks) * 100) + "%";
+    sessionProgressText.textContent =
+      Math.round(session.focusMinutesDone) + " of " + session.goalMinutes + " min of focus done";
+  } else {
+    focusLabel.textContent = "Focus block " + blockNumber;
+    sessionBarFill.style.width = "0%";
+    sessionProgressText.textContent =
+      Math.round(session.focusMinutesDone) + " min of focus so far · no time limit";
+  }
+}
+
+// Step 2: a focus block
+function startFocusBlock() {
+  updateSessionProgress();
+  focusCaption.textContent = "focus time left";
+  resetPauseButtons();
+
+  const preview = logic.getAdaptiveBreak(breakContext(session.focusMin));
+  const isLastBlock = plannedBlocks && session.blocksDone + 1 >= plannedBlocks;
+  nextBreak.textContent = isLastBlock
+    ? "Last block of your plan. You've got this."
+    : "Next: " + (preview.kind === "long" ? "a longer " : "a ") + preview.minutes + "-min moving break";
+
+  showScreen("screen-focus");
+  startCountdown({
+    ms: session.focusMin * MS_PER_MINUTE,
+    mode: "focus",
+    display: focusTime,
+    ring: focusRing,
+    titleLabel: "Focus",
+    onFinish: finishFocusBlock
+  });
+}
+
+function finishFocusBlock() {
+  session.blocksDone += 1;
+  addFocusMinutes(session.focusMin);
+  if (plannedBlocks && session.blocksDone >= plannedBlocks) {
+    showGoalReached();
+  } else {
+    showBreakPrompt();
+  }
+}
+
+// Step 3: time is up, so suggest a break that fits the situation
 function showBreakPrompt() {
-  currentSuggestion = logic.getBreakSuggestion(session.place, session.deadline);
-  promptMinutes.textContent = currentSuggestion.minutes;
-  promptActivity.textContent = currentSuggestion.text;
+  currentPlan = logic.getAdaptiveBreak(breakContext(0));
+  breakNumber += 1;
+
+  promptIntro.textContent =
+    "You have focused for " + Math.round(session.focusMinutesDone) + " min so far. Take the break when you are ready.";
+  promptKind.textContent = currentPlan.kind === "long" ? "Longer break" : "Suggested break";
+  promptMinutes.textContent = currentPlan.minutes;
+  promptActivity.textContent = currentPlan.text;
+
+  promptNotes.innerHTML = "";
+  currentPlan.notes.forEach(function (note) {
+    const item = document.createElement("li");
+    item.textContent = note;
+    promptNotes.appendChild(item);
+  });
 
   promptIsShowing = true;
   showScreen("screen-prompt");
@@ -362,128 +616,330 @@ function showBreakPrompt() {
 
 // Step 3a: "Not now" = prompted but not taken. Remind again in 5 minutes.
 function handleNotNow() {
-  session.breaks.push({ prompted: true, taken: false, moved: null, focus: null });
+  session.breaks.push({ prompted: true, taken: false, moved: null, focus: null, kind: currentPlan.kind });
   promptIsShowing = false;
 
-  // Reuse the focus screen to show the countdown to the next reminder
   focusLabel.textContent = "Next break reminder in";
+  focusCaption.textContent = "until the next reminder";
+  nextBreak.textContent = "Tip: “Just 1 minute” is an easy way to take a break when you are busy.";
+  resetPauseButtons();
   showScreen("screen-focus");
-  startCountdown(SNOOZE_MINUTES, focusTime, showBreakPrompt);
+  startCountdown({
+    ms: SNOOZE_MINUTES * MS_PER_MINUTE,
+    mode: "snooze",
+    display: focusTime,
+    ring: focusRing,
+    titleLabel: "Reminder",
+    onFinish: function () {
+      addFocusMinutes(SNOOZE_MINUTES);
+      showBreakPrompt();
+    }
+  });
 }
 
-// Step 4: "Start break" counts down the break length from logic.js
-function handleStartBreak() {
-  // Create the break record now; "moved" and "focus" are filled in after the break
-  currentBreak = { prompted: true, taken: true, moved: null, focus: null };
+// Step 4: start a guided break (normal, long or 1-minute micro-break)
+function startBreak(plan) {
+  currentBreak = { prompted: true, taken: true, moved: null, focus: null, kind: plan.kind, minutes: plan.minutes };
   session.breaks.push(currentBreak);
   promptIsShowing = false;
+  if (plan.resetsLongBreak) minutesSinceLongBreak = 0;
+  runGuidedBreak(plan);
+}
 
-  breakActivity.textContent = currentSuggestion.text;
+/* ---------- Guided break: step-by-step cards ----------
+   Each step has a length in seconds. We work out which step to show
+   from the time that has passed, so pauses and slow phones never put
+   the steps out of sync with the break timer. */
+let guide = null;
+
+function runGuidedBreak(plan) {
+  // End time of each step, in ms from the start of the break
+  let total = 0;
+  const ends = plan.steps.map(function (step) {
+    total += (step.seconds * 1000) / SPEED;
+    return total;
+  });
+  guide = { steps: plan.steps, ends: ends, shift: 0, index: -1 };
+
+  stepDots.innerHTML = "";
+  plan.steps.forEach(function () {
+    stepDots.appendChild(document.createElement("li"));
+  });
+
+  $("break-heading").textContent =
+    plan.kind === "micro" ? "1-minute micro-break" : plan.kind === "long" ? "Longer moving break" : "Moving break";
+  resetPauseButtons();
   showScreen("screen-break");
-  startCountdown(currentSuggestion.minutes, breakTime, showAfterBreak);
+  startCountdown({
+    ms: plan.minutes * MS_PER_MINUTE,
+    mode: "break",
+    display: breakTime,
+    ring: breakRing,
+    titleLabel: "Break",
+    onTick: updateGuide,
+    onFinish: showAfterBreak
+  });
+}
+
+function updateGuide(elapsed) {
+  if (!guide) return;
+  const position = elapsed + guide.shift;
+  let index = guide.ends.findIndex(function (end) { return position < end; });
+  if (index === -1) index = guide.steps.length - 1;   // stay on the last step
+
+  if (index !== guide.index) {
+    guide.index = index;
+    const step = guide.steps[index];
+    stepCount.textContent = "Step " + (index + 1) + " of " + guide.steps.length;
+    stepIcon.textContent = step.icon;
+    stepTitle.textContent = step.title;
+    stepText.textContent = step.text;
+    stepCard.classList.remove("changed");
+    void stepCard.offsetWidth;            // restart the small animation
+    stepCard.classList.add("changed");
+    Array.from(stepDots.children).forEach(function (dot, i) {
+      dot.className = i < index ? "done" : i === index ? "current" : "";
+    });
+    btnSkipStep.disabled = index === guide.steps.length - 1;
+  }
+
+  const stepLeft = Math.max(0, guide.ends[index] - position);
+  stepTime.textContent = formatTime(Math.ceil((stepLeft * SPEED) / 1000));
+}
+
+// "Next step": jump to the start of the next step
+function handleSkipStep() {
+  if (!guide || guide.index >= guide.steps.length - 1) return;
+  guide.shift = guide.ends[guide.index] - elapsedMs();
+  updateGuide(elapsedMs());
 }
 
 // Step 5: break is over, so ask the two after-break questions
 function showAfterBreak() {
-  afterForm.reset();          // clear answers from the previous break
+  guide = null;
+  afterForm.reset();
   afterError.textContent = "";
+  $("option-seated-stretch").hidden = session.moves !== "seated";
   showScreen("screen-after");
   getAttention("Break over");
 }
 
-// Step 5a: student taps "Continue studying"
+// Step 5a: "Continue studying"
 function handleAfterBreak(event) {
   event.preventDefault();
+  if (!allAnswered(afterForm, ["moved", "focus"], afterError)) return;
 
-  if (!allAnswered(afterForm, ["moved", "focus"], afterError)) {
-    return;
-  }
-
-  // Save the answers into the break record we created in handleStartBreak()
   currentBreak.moved = getChecked(afterForm, "moved");
   currentBreak.focus = Number(getChecked(afterForm, "focus"));
+  lastMoved = currentBreak.moved;
   currentBreak = null;
 
-  startFocusBlock();  // the next focus block starts automatically
+  startFocusBlock();
+}
+
+// The planned number of blocks is done
+function showGoalReached() {
+  $("goal-text").textContent =
+    "You completed " + session.blocksDone + " focus blocks (" +
+    Math.round(session.focusMinutesDone) + " min of focus). Finish now, or keep going if you still have energy.";
+  showScreen("screen-goal");
+  getAttention("🎉 Plan complete");
+}
+
+function handleGoalContinue() {
+  plannedBlocks = null;   // no limit from now on
+  showBreakPrompt();
 }
 
 
 /* ============================================================
-   8. ENDING THE SESSION AND SHOWING RESULTS
+   10. ENDING THE SESSION AND "YOUR BREAK EXPERIMENT"
    ============================================================ */
 
-// Step 6: "End session" (on any timer screen) leads to the end check-in
-function handleEndSession() {
-  // Ask first, so an accidental tap doesn't end the session
-  const sure = window.confirm("End your study session now?");
-  if (!sure) {
-    return;
-  }
-
+function goToEndCheckIn() {
   stopCountdown();
-
-  // If the break prompt was on screen, the break was offered but not
-  // taken, so record it the same way as "Not now".
-  if (promptIsShowing) {
-    session.breaks.push({ prompted: true, taken: false, moved: null, focus: null });
-    promptIsShowing = false;
-  }
-  // If they end DURING a break, that break stays as taken: true with
-  // moved and focus left as null (the after-break questions were never asked).
-
+  guide = null;
+  releaseWakeLock();
+  endForm.reset();
+  endError.textContent = "";
   showScreen("screen-end");
 }
 
-// Step 7: student taps "See my results" on the end check-in
+// "End session" on any timer screen
+function handleEndSession() {
+  const sure = window.confirm("End your study session now?");
+  if (!sure) return;
+
+  // Count focus time from a block that was cut short
+  if (timer.mode === "focus" || timer.mode === "snooze") {
+    addFocusMinutes(Math.round((elapsedMs() / MS_PER_MINUTE) * 10) / 10);
+  }
+  // If the prompt was on screen, the break was offered but not taken
+  if (promptIsShowing) {
+    session.breaks.push({ prompted: true, taken: false, moved: null, focus: null, kind: currentPlan ? currentPlan.kind : "normal" });
+    promptIsShowing = false;
+  }
+  timer.mode = null;
+  goToEndCheckIn();
+}
+
+// "See my results"
 function handleEndCheckIn(event) {
   event.preventDefault();
-
-  if (!allAnswered(endForm, ["moodEnd", "overwhelmEnd", "shortSleep"], endError)) {
-    return;
-  }
+  if (!allAnswered(endForm, ["moodEnd", "overwhelmEnd", "shortSleep"], endError)) return;
 
   session.moodEnd = Number(getChecked(endForm, "moodEnd"));
   session.overwhelmEnd = Number(getChecked(endForm, "overwhelmEnd"));
-  session.shortSleep = (getChecked(endForm, "shortSleep") === "yes");  // true or false
+  session.shortSleep = (getChecked(endForm, "shortSleep") === "yes");
 
   sessionActive = false;
   showResults();
 }
 
-// Step 8: fill in the results screen using logic.js
+const MOVED_INFO = {
+  walk: { icon: "🚶", text: "Walked around", type: "active" },
+  stand: { icon: "🧍", text: "Stood or stretched", type: "active" },
+  seatedStretch: { icon: "🙆", text: "Stretched while seated", type: "active" },
+  seated: { icon: "🪑", text: "Stayed seated", type: "seated" }
+};
+
+function renderTimeline() {
+  const list = $("timeline");
+  list.innerHTML = "";
+  $("timeline-empty").hidden = session.breaks.length > 0;
+
+  session.breaks.forEach(function (item, index) {
+    const row = document.createElement("li");
+    const icon = document.createElement("span");
+    icon.className = "t-icon";
+    const main = document.createElement("span");
+    main.className = "t-main";
+    const focus = document.createElement("span");
+    focus.className = "t-focus";
+
+    const label = item.kind === "micro" ? "1-min break" : item.kind === "long" ? "Long break" : "Break " + (index + 1);
+    let detail;
+    if (!item.taken) {
+      icon.textContent = "⏭️";
+      detail = "Not now";
+    } else if (item.moved && MOVED_INFO[item.moved]) {
+      const info = MOVED_INFO[item.moved];
+      icon.textContent = info.icon;
+      detail = info.text;
+      row.className = info.type;
+      focus.textContent = "Focus " + item.focus + "/5";
+    } else {
+      icon.textContent = "⏹️";
+      detail = "Session ended during the break";
+    }
+    main.textContent = label;
+    const small = document.createElement("small");
+    small.textContent = detail;
+    main.appendChild(small);
+
+    row.append(icon, main, focus);
+    list.appendChild(row);
+  });
+}
+
+function setBar(barId, valueId, value) {
+  $(barId).style.width = value === null ? "0%" : (value / 5) * 100 + "%";
+  $(valueId).textContent = value === null ? "–" : String(value);
+}
+
+function describeChange(start, end, lowerIsBetter) {
+  const diff = end - start;
+  let className = "same";
+  let arrow = "→";
+  if (diff !== 0) {
+    const improved = lowerIsBetter ? diff < 0 : diff > 0;
+    className = improved ? "better" : "worse";
+    arrow = diff > 0 ? "▲" : "▼";
+  }
+  return { text: start + " → " + end + " " + arrow, className: className };
+}
+
+function serviceCard(service, when) {
+  const item = document.createElement("li");
+  item.className = "service";
+
+  const title = document.createElement("h4");
+  title.textContent = service.name;
+  item.appendChild(title);
+
+  if (when) {
+    const whenText = document.createElement("p");
+    whenText.className = "when";
+    whenText.textContent = when;
+    item.appendChild(whenText);
+  }
+
+  const description = document.createElement("p");
+  description.textContent = service.description;
+  item.appendChild(description);
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  if (service.phone) {
+    const call = document.createElement("a");
+    call.className = "call";
+    call.href = "tel:" + service.phone.replace(/\s/g, "");
+    call.textContent = "📞 Call " + service.phone;
+    actions.appendChild(call);
+  }
+  const link = document.createElement("a");
+  link.href = service.url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = "Official page ↗";
+  actions.appendChild(link);
+  item.appendChild(actions);
+  return item;
+}
+
 function showResults() {
   const results = logic.getEndResults(session);
+  const stats = logic.getBreakStats(session);
   showSupportOnResults = results.showSupportBox;
 
-  // Tips: one list item each.
-  // We use textContent (not innerHTML) so text is always shown as plain text.
-  resultsTips.innerHTML = "";  // remove anything from before
+  $("insight").textContent = logic.getInsight(session);
+  $("stat-focus").textContent = Math.round(session.focusMinutesDone);
+  $("stat-blocks").textContent = session.blocksDone;
+  $("stat-breaks").textContent = stats.breaksTaken + "/" + stats.breaksPrompted;
+  $("stat-active").textContent = stats.movingBreaks;
+
+  renderTimeline();
+  setBar("bar-moving", "val-moving", stats.averageFocusMoving);
+  setBar("bar-seated", "val-seated", stats.averageFocusSeated);
+
+  const pilot = logic.PILOT_RESULTS;
+  $("pilot-ref").textContent =
+    "For comparison, in our pilot with " + pilot.testers + " CityU students, average focus was " +
+    pilot.focusAfterMoving + " after moving breaks and " + pilot.focusAfterSeated +
+    " after seated breaks (small sample, not proof).";
+
+  const mood = describeChange(session.moodStart, session.moodEnd, false);
+  const overwhelm = describeChange(session.overwhelmStart, session.overwhelmEnd, true);
+  $("change-mood").textContent = mood.text;
+  $("change-mood").className = mood.className;
+  $("change-overwhelm").textContent = overwhelm.text;
+  $("change-overwhelm").className = overwhelm.className;
+
+  // Tips: textContent (not innerHTML) so text is always plain text
+  const tipsList = $("results-tips");
+  tipsList.innerHTML = "";
   results.tips.forEach(function (tip) {
     const item = document.createElement("li");
-    // logic.js gives each tip as { id, text }. If a tip is plain text
-    // instead, we use it as it is.
     item.textContent = (typeof tip === "string") ? tip : tip.text;
-    resultsTips.appendChild(item);
+    tipsList.appendChild(item);
   });
 
-  // Services: a link with the service name, then its description
-  resultsServices.innerHTML = "";
+  const servicesList = $("results-services");
+  servicesList.innerHTML = "";
   results.services.forEach(function (service) {
-    const item = document.createElement("li");
-
-    const link = document.createElement("a");
-    link.href = service.url;
-    link.textContent = service.name;
-    link.target = "_blank";             // open in a new tab
-    link.rel = "noopener noreferrer";   // security: the new tab can't control this page
-
-    const description = document.createElement("p");
-    description.textContent = service.description;
-
-    item.appendChild(link);
-    item.appendChild(description);
-    resultsServices.appendChild(item);
+    servicesList.appendChild(serviceCard(service));
   });
+  $("results-services-card").hidden = results.services.length === 0;
 
   summaryText.textContent = logic.buildSummary(session);
   copyStatus.textContent = "";
@@ -493,36 +949,59 @@ function showResults() {
 
 
 /* ============================================================
-   9. COPY SUMMARY AND FEEDBACK FORM BUTTONS
+   11. CITYU SUPPORT PANEL (can be opened at any time)
    ============================================================ */
+const WHEN_TO_USE = {
+  counselling: "When stress, worries or low mood feel heavy",
+  tourheart: "For self-help any time, day or night",
+  caringLeague: "When you would like peer support from other students",
+  fitnessRoom: "For a longer active break (check eligibility and booking)"
+};
 
+let focusBeforePanel = null;
+
+function openSupport() {
+  const list = $("support-list");
+  if (!list.children.length) {
+    logic.CITYU_SERVICES.forEach(function (service) {
+      list.appendChild(serviceCard(service, WHEN_TO_USE[service.id]));
+    });
+  }
+  focusBeforePanel = document.activeElement;
+  supportPanel.hidden = false;
+  document.body.style.overflow = "hidden";
+  $("support-heading").focus();
+}
+
+function closeSupport() {
+  supportPanel.hidden = true;
+  document.body.style.overflow = "";
+  if (focusBeforePanel) focusBeforePanel.focus();
+}
+
+
+/* ============================================================
+   12. COPY SUMMARY AND FEEDBACK FORM BUTTONS
+   ============================================================ */
 function handleCopySummary() {
   const text = logic.buildSummary(session);
-
-  // Modern method: works on HTTPS pages such as GitHub Pages
   if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(text)
-      .then(showCopied)
-      .catch(function () {
-        copyWithOldMethod(text);
-      });
+    navigator.clipboard.writeText(text).then(showCopied).catch(function () {
+      copyWithOldMethod(text);
+    });
   } else {
     copyWithOldMethod(text);
   }
 }
 
-// Backup method for browsers where the modern one isn't available
-// (e.g. when the page is opened as a local file for testing):
-// put the text in a hidden text box, select it, and copy it.
 function copyWithOldMethod(text) {
   const box = document.createElement("textarea");
   box.value = text;
   box.setAttribute("readonly", "");
-  box.style.position = "fixed";   // keep it off-screen so the page doesn't jump
+  box.style.position = "fixed";
   box.style.left = "-9999px";
   document.body.appendChild(box);
   box.select();
-
   let worked = false;
   try {
     worked = document.execCommand("copy");
@@ -530,55 +1009,85 @@ function copyWithOldMethod(text) {
     worked = false;
   }
   document.body.removeChild(box);
-
-  if (worked) {
-    showCopied();
-  } else {
-    copyStatus.textContent = "Could not copy. Please select the summary and copy it yourself.";
-  }
+  if (worked) showCopied();
+  else copyStatus.textContent = "Could not copy. Please open the summary and copy it yourself.";
 }
 
 function showCopied() {
   copyStatus.textContent = "Copied!";
-  // Remove the message after 3 seconds
-  setTimeout(function () {
-    copyStatus.textContent = "";
-  }, 3000);
+  setTimeout(function () { copyStatus.textContent = ""; }, 3000);
 }
 
 function handleOpenForm() {
-  // Opens the feedback form (testers fill it in themselves)
   window.open(logic.FORM_URL, "_blank", "noopener");
 }
 
 
 /* ============================================================
-   10. CONNECTING BUTTONS AND FORMS TO THE FUNCTIONS
+   13. CONNECTING BUTTONS AND FORMS
    ============================================================ */
-
 startForm.addEventListener("submit", handleStart);
+startForm.addEventListener("change", updatePlanPreview);
+customInput.addEventListener("input", updatePlanPreview);
+customInput.addEventListener("blur", function () {
+  customInput.value = clampCustom(customInput.value);
+  updatePlanPreview();
+});
+$("custom-minus").addEventListener("click", function () { changeCustom(-5); });
+$("custom-plus").addEventListener("click", function () { changeCustom(5); });
+
 afterForm.addEventListener("submit", handleAfterBreak);
 endForm.addEventListener("submit", handleEndCheckIn);
-
 clearErrorOnChange(startForm, startError);
 clearErrorOnChange(afterForm, afterError);
 clearErrorOnChange(endForm, endError);
 
-document.getElementById("btn-not-now").addEventListener("click", handleNotNow);
-document.getElementById("btn-start-break").addEventListener("click", handleStartBreak);
-document.getElementById("btn-copy").addEventListener("click", handleCopySummary);
-document.getElementById("btn-form").addEventListener("click", handleOpenForm);
+btnPauseFocus.addEventListener("click", function () { togglePause(btnPauseFocus, focusRingWrap); });
+btnPauseBreak.addEventListener("click", function () { togglePause(btnPauseBreak, null); });
+btnSkipStep.addEventListener("click", handleSkipStep);
 
-// There is one "End session" button on each timer screen; connect them all
+$("btn-start-break").addEventListener("click", function () { startBreak(currentPlan); });
+$("btn-micro").addEventListener("click", function () { startBreak(logic.getMicroBreak(session.moves)); });
+$("btn-not-now").addEventListener("click", handleNotNow);
+$("btn-goal-finish").addEventListener("click", goToEndCheckIn);
+$("btn-goal-continue").addEventListener("click", handleGoalContinue);
+$("btn-copy").addEventListener("click", handleCopySummary);
+$("btn-form").addEventListener("click", handleOpenForm);
+$("btn-restart").addEventListener("click", function () { window.location.reload(); });
+
 document.querySelectorAll(".end-session-btn").forEach(function (button) {
   button.addEventListener("click", handleEndSession);
 });
 
-// Answers disappear when the page closes (see the privacy note), so warn
-// the student if they try to close or reload in the middle of a session.
+// CityU Support panel
+$("btn-support-open").addEventListener("click", openSupport);
+$("btn-support-close").addEventListener("click", closeSupport);
+supportPanel.addEventListener("click", function (event) {
+  if (event.target === supportPanel) closeSupport();   // tap outside the panel
+});
+document.addEventListener("keydown", function (event) {
+  if (event.key === "Escape" && !supportPanel.hidden) closeSupport();
+});
+
+// Keep screen on (only shown if the browser supports it)
+if ("wakeLock" in navigator) {
+  $("keep-awake-wrap").hidden = false;
+  $("keep-awake").addEventListener("change", function (event) {
+    if (event.target.checked) requestWakeLock();
+    else releaseWakeLock();
+  });
+}
+
+// Test mode banner
+$("test-banner").hidden = !TEST_MODE;
+
+// Warn before closing in the middle of a session (answers are not saved)
 window.addEventListener("beforeunload", function (event) {
   if (sessionActive) {
     event.preventDefault();
-    event.returnValue = "";  // needed by some browsers to show the warning
+    event.returnValue = "";
   }
 });
+
+// First screen
+showScreen("screen-start");
