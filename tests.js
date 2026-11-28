@@ -129,6 +129,23 @@
   check("v2: insight when every break was skipped", () =>
     equal(L.getInsight({ breaks: skipped }).includes("skipped every break"), true));
 
+  // ---- v2: camera check (beta) ----
+  function pose(noseY, leftWristY, rightWristY, wristVisibility) {
+    const points = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 0.9 }));
+    points[0] = { x: 0.5, y: noseY, visibility: 0.9 };
+    points[11] = { x: 0.4, y: 0.6, visibility: 0.9 };
+    points[12] = { x: 0.6, y: 0.6, visibility: 0.9 };
+    points[15] = { x: 0.3, y: leftWristY, visibility: wristVisibility };
+    points[16] = { x: 0.7, y: rightWristY, visibility: wristVisibility };
+    return points;
+  }
+  check("camera: both wrists above the nose -> arms up", () => equal(L.isArmsUp(pose(0.3, 0.1, 0.12, 0.9)), true));
+  check("camera: one wrist down -> not arms up", () => equal(L.isArmsUp(pose(0.3, 0.1, 0.8, 0.9)), false));
+  check("camera: wrists not visible -> not arms up", () => equal(L.isArmsUp(pose(0.3, 0.1, 0.1, 0.2)), false));
+  check("camera: no person found -> not arms up", () => equal(L.isArmsUp(undefined), false));
+  check("camera: camera-checked breaks are counted", () =>
+    equal(L.getBreakStats({ breaks: [{ prompted: true, taken: true, moved: "stand", focus: 4, cameraChecked: true }] }).cameraChecked, 1));
+
   // ---- Output ----
   const passed = results.filter((r) => r.ok).length;
   if (typeof document !== "undefined") {

@@ -20,6 +20,7 @@
  * - "seatedStretch" answer for seated-only users (counted as an active break)
  * - A separate tip when every break was skipped (v1 mixed it with "stayed seated")
  * - buildSummary() adds the v2 session numbers when they exist
+ * - isArmsUp(): checks body landmarks from the optional camera check (beta)
  */
 (function (root, factory) {
   const api = factory();
@@ -235,7 +236,11 @@
       ) / 10;
     };
 
+    // v2: breaks where the optional camera check saw the move
+    const cameraChecked = taken.filter(item => item.cameraChecked === true);
+
     return {
+      cameraChecked: cameraChecked.length,
       breaksPrompted: prompted.length,
       breaksTaken: taken.length,
       movingBreaks: moving.length,
@@ -606,6 +611,40 @@
     return "Keep using moving breaks to see what helps your focus.";
   }
 
+  /*
+    Camera check (beta). The pose model returns 33 body landmarks with
+    x and y between 0 and 1 (y = 0 is the TOP of the picture).
+    Landmark numbers: 0 nose, 11/12 shoulders, 15/16 wrists.
+    "Arms up" = both wrists are visible AND both are higher than the nose
+    (or, if the nose is not visible, higher than both shoulders).
+  */
+  const LANDMARK = Object.freeze({ nose: 0, leftShoulder: 11, rightShoulder: 12, leftWrist: 15, rightWrist: 16 });
+
+  function isVisible(point) {
+    return Boolean(point) &&
+      Number.isFinite(point.y) &&
+      (point.visibility === undefined || point.visibility >= 0.5);
+  }
+
+  function isArmsUp(landmarks) {
+    if (!Array.isArray(landmarks)) return false;
+    const leftWrist = landmarks[LANDMARK.leftWrist];
+    const rightWrist = landmarks[LANDMARK.rightWrist];
+    if (!isVisible(leftWrist) || !isVisible(rightWrist)) return false;
+
+    const nose = landmarks[LANDMARK.nose];
+    let line;
+    if (isVisible(nose)) {
+      line = nose.y;
+    } else {
+      const ls = landmarks[LANDMARK.leftShoulder];
+      const rs = landmarks[LANDMARK.rightShoulder];
+      if (!isVisible(ls) || !isVisible(rs)) return false;
+      line = Math.min(ls.y, rs.y);
+    }
+    return leftWrist.y < line && rightWrist.y < line;
+  }
+
   function v2SummaryLines(session) {
     const lines = [];
     if (Number.isInteger(session.blocksDone)) {
@@ -622,6 +661,9 @@
     }
     if (Number.isInteger(session.pauses)) {
       lines.push(`Pauses: ${session.pauses}.`);
+    }
+    if (session.camera === true) {
+      lines.push(`Camera-checked breaks: ${getBreakStats(session).cameraChecked}.`);
     }
     return lines;
   }
@@ -646,6 +688,7 @@
     MOVES_LABELS,
     PLACE_LABELS,
     DEADLINE_LABELS,
-    FOCUS_MIN_LIMITS
+    FOCUS_MIN_LIMITS,
+    isArmsUp
   });
 });

@@ -446,6 +446,46 @@ legend { font-weight: 700; margin-bottom: 0.6rem; padding: 0; }
 .ring.small { width: 40px; }
 .ring.small .ring-track, .ring.small .ring-fill { stroke-width: 14; }
 
+/* ---------- 8b. Camera check (beta) ---------- */
+.beta {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--on-primary);
+  background: var(--sage);
+  border-radius: 999px;
+  padding: 0.05rem 0.5rem;
+  vertical-align: middle;
+}
+.move-check {
+  background: var(--surface-2);
+  border-radius: 12px;
+  padding: 1rem;
+  margin: 1rem 0;
+  text-align: center;
+}
+.move-goal { font-weight: 700; font-size: 1.1rem; }
+.cam-wrap { position: relative; max-width: 260px; margin: 0 auto 0.5rem; }
+.cam-wrap video {
+  width: 100%;
+  border-radius: 12px;
+  transform: scaleX(-1);          /* mirror, like a selfie */
+  background: #000;
+  display: block;
+}
+.cam-meter { height: 8px; background: var(--surface); border-radius: 999px; overflow: hidden; margin-top: 0.4rem; }
+.cam-meter span { display: block; height: 100%; width: 0; background: var(--primary); transition: width 0.15s; }
+.cam-status { font-weight: 600; min-height: 1.5em; margin: 0.25rem 0 0; }
+.cam-status.success { color: var(--primary); font-size: 1.2rem; }
+.cam-note {
+  background: var(--primary-soft);
+  border-radius: 10px;
+  padding: 0.6rem 0.9rem;
+  font-weight: 600;
+}
+
 /* ---------- 9. Results ---------- */
 .insight {
   font-family: var(--font-head);

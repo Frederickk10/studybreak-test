@@ -28,6 +28,7 @@ Version 1 was tested in a pilot with 13 CityU students. Version 2 was built from
 | Session summary often showed "N/A" | "Your break experiment" results screen |
 | 12/13 testers did not know at least one CityU service | CityU Support panel, available at any time, with tap-to-call |
 | Team walkthrough: the beep was easy to miss | Three louder beeps + vibration, optional "Keep screen on" |
+| "Did you move?" was self-reported only (a limitation of the pilot and of Luo et al.) | Optional camera check (beta): a pre-trained pose model checks for "arms up" during breaks, on the device |
 
 ## Files
 
@@ -48,12 +49,13 @@ Version 1 was tested in a pilot with 13 CityU students. Version 2 was built from
 
 ## Privacy
 
-No names, student IDs, emails or free-text answers are collected. Nothing is sent to a server, and answers disappear when the page is closed. The optional Google feedback form is separate.
+No names, student IDs, emails or free-text answers are collected. Nothing is sent to a server, and answers disappear when the page is closed. The optional Google feedback form is separate. The camera check is off by default; when it is used, the picture is analysed on the device and the camera turns off when the check is done or the break ends.
 
 ## Credits
 
 - Luo, Y., Lee, B., Wohn, D. Y., Rebar, A. L., Conroy, D. E., & Choe, E. K. (2018). *Time for Break: Understanding Information Workers' Sedentary Behavior Through a Break Prompting System.* CHI 2018. StudyBreak borrows three design choices from this paper: students set their own focus length, prompts suggest a moving break that can be accepted or declined, and the wording stays neutral.
 - CityUHK service details come from official CityUHK pages.
+- Camera check (beta) uses Google's MediaPipe Pose Landmarker (`@mediapipe/tasks-vision`, pose_landmarker_lite model). It runs in the browser; camera frames are not recorded or uploaded. The library is only downloaded when a student turns on the camera check.
 
 ## Team
 

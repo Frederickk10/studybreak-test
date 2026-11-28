@@ -120,6 +120,15 @@
         </fieldset>
 
         <fieldset>
+          <legend>Check your moves with the camera? <span class="beta">Beta</span></legend>
+          <div class="options two">
+            <label class="option"><input type="radio" name="camera" value="no" checked><span>No, I'll answer myself</span></label>
+            <label class="option"><input type="radio" name="camera" value="yes"><span>📷 Yes, use camera</span></label>
+          </div>
+          <p class="hint">Optional. During breaks, the camera checks if you raise both arms. The video stays on your device: it is never recorded or uploaded.</p>
+        </fieldset>
+
+        <fieldset>
           <legend>How is your mood right now?</legend>
           <div class="scale">
             <label class="scale-item"><input type="radio" name="moodStart" value="1"><span><b>1</b>Very low</span></label>
@@ -150,6 +159,7 @@
       <details class="privacy">
         <summary>Privacy</summary>
         <p>StudyBreak does not ask for your name, student ID, email address, or written personal information. Your answers are used only during this session and are not sent to a StudyBreak server or saved to an account. They disappear when you close the page. If you choose to open the separate Google feedback form, only the answers you type into it are sent to Google. Participation in feedback is voluntary.</p>
+        <p>If you turn on the optional camera check, the camera picture is analysed on your device by Google's MediaPipe pose model, which your browser downloads the first time you use it. The picture is never recorded or sent anywhere, and the camera turns off when the check is done or the break ends.</p>
       </details>
     </section>
 
@@ -220,6 +230,20 @@
 
       <ol class="step-dots" id="step-dots" aria-hidden="true"></ol>
 
+      <div class="move-check" id="move-check" hidden>
+        <p class="kicker">Camera check <span class="beta">Beta</span></p>
+        <p class="move-goal">🙌 Raise both arms above your head</p>
+        <div class="cam-wrap" id="cam-wrap" hidden>
+          <video id="cam-video" playsinline muted autoplay></video>
+          <div class="cam-meter"><span id="cam-meter-fill"></span></div>
+        </div>
+        <p class="cam-status" id="cam-status" role="status" aria-live="polite"></p>
+        <div class="controls">
+          <button type="button" class="btn btn-secondary" id="btn-cam-start">📷 Check my move</button>
+          <button type="button" class="btn btn-quiet" id="btn-cam-stop" hidden>Turn camera off</button>
+        </div>
+      </div>
+
       <div class="break-total">
         <svg class="ring small" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
           <circle class="ring-track" cx="60" cy="60" r="54"/>
@@ -240,6 +264,7 @@
     <!-- ========== 5. AFTER THE BREAK ========== -->
     <section class="screen" id="screen-after" hidden aria-labelledby="after-heading">
       <h2 id="after-heading" tabindex="-1">Welcome back</h2>
+      <p class="cam-note" id="cam-note" hidden>📷 The camera saw you raise your arms. Nice move!</p>
       <form id="after-form" novalidate>
         <fieldset>
           <legend>During your break, did you…</legend>
@@ -327,6 +352,7 @@
         <h3>Your breaks</h3>
         <ol class="timeline" id="timeline"></ol>
         <p class="hint" id="timeline-empty" hidden>No breaks yet in this session.</p>
+        <p class="hint" id="camera-ref" hidden></p>
       </div>
 
       <div class="card">

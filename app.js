@@ -17,6 +17,7 @@
     - CityU Support panel that can be opened at any time
     - Optional "Keep screen on"
     - Test mode: add ?test to the link and 1 minute lasts 5 seconds
+    - Camera check (beta, optional): detects "arms up" during breaks
 
   How this file is organised:
     0. Connecting to logic.js and test mode
@@ -29,6 +30,7 @@
     7. Form checking (validation)
     8. Planning the session (start screen)
     9. The session flow: focus -> prompt -> guided break -> after-break -> ...
+   9b. Camera check (beta)
    10. Ending the session and showing "Your break experiment"
    11. CityU Support panel
    12. Copy summary and feedback form buttons
@@ -71,7 +73,8 @@ const session = {
   moves: "walk",         // "walk" | "desk" | "seated"
   blocksDone: 0,         // finished focus blocks
   focusMinutesDone: 0,   // total minutes of focus (incl. "Not now" time)
-  pauses: 0              // how many times Pause was pressed
+  pauses: 0,             // how many times Pause was pressed
+  camera: false          // true if the student turned on the camera check
 };
 
 /*
@@ -79,6 +82,7 @@ const session = {
     "Not now":       { prompted: true, taken: false, moved: null, focus: null, kind: "normal" }
     Completed break: { prompted: true, taken: true, moved: "walk", focus: 4, kind: "normal", minutes: 3 }
   kind is "normal", "long" or "micro". moved is "walk" | "stand" | "seatedStretch" | "seated".
+  With the camera check on, a break can also have cameraChecked: true.
 */
 
 // Values app.js needs while running (not part of the session object)
@@ -511,6 +515,7 @@ function handleStart(event) {
   session.overwhelmStart = Number(getChecked(startForm, "overwhelmStart"));
   session.goalMinutes = Number(getChecked(startForm, "goal")) || 0;
   session.moves = getChecked(startForm, "moves") || "walk";
+  session.camera = getChecked(startForm, "camera") === "yes";
   plannedBlocks = logic.getPlan(session.goalMinutes, focus).plannedBlocks;
 
   sessionActive = true;
@@ -666,6 +671,7 @@ function runGuidedBreak(plan) {
     stepDots.appendChild(document.createElement("li"));
   });
 
+  resetMoveCheck();
   $("break-heading").textContent =
     plan.kind === "micro" ? "1-minute micro-break" : plan.kind === "long" ? "Longer moving break" : "Moving break";
   resetPauseButtons();
@@ -717,6 +723,8 @@ function handleSkipStep() {
 // Step 5: break is over, so ask the two after-break questions
 function showAfterBreak() {
   guide = null;
+  stopCamera();
+  $("cam-note").hidden = !(currentBreak && currentBreak.cameraChecked);
   afterForm.reset();
   afterError.textContent = "";
   $("option-seated-stretch").hidden = session.moves !== "seated";
@@ -753,11 +761,157 @@ function handleGoalContinue() {
 
 
 /* ============================================================
+   9b. CAMERA CHECK (BETA, OPTIONAL)
+
+   Uses Google's MediaPipe Pose Landmarker, a pre-trained machine
+   learning model that finds 33 body points (nose, shoulders, wrists...)
+   in each camera frame. It runs in the browser, on the device.
+   logic.isArmsUp() decides if both wrists are above the head.
+   The move counts when "arms up" is seen for HOLD_FRAMES frames in a row.
+   The library is only downloaded if the student uses the camera check.
+   ============================================================ */
+const MEDIAPIPE_VERSION = "0.10.35";
+const MEDIAPIPE_LIB = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MEDIAPIPE_VERSION + "/vision_bundle.mjs";
+const MEDIAPIPE_WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MEDIAPIPE_VERSION + "/wasm";
+const POSE_MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+const HOLD_FRAMES = 10;   // about one third of a second at 30 frames per second
+
+const camVideo = $("cam-video");
+const camStatus = $("cam-status");
+const camMeter = $("cam-meter-fill");
+const btnCamStart = $("btn-cam-start");
+const btnCamStop = $("btn-cam-stop");
+
+let poseLandmarker = null;   // loaded once, then reused
+let camStream = null;
+let camLoop = null;
+let holdCount = 0;
+let lastVideoTime = -1;
+
+function setCamStatus(text, success) {
+  camStatus.textContent = text;
+  camStatus.classList.toggle("success", Boolean(success));
+}
+
+// Called at the start of every guided break
+function resetMoveCheck() {
+  stopCamera();
+  $("move-check").hidden = !session.camera;
+  btnCamStart.hidden = false;
+  btnCamStart.disabled = false;
+  btnCamStart.textContent = "📷 Check my move";
+  btnCamStop.hidden = true;
+  camMeter.style.width = "0%";
+  setCamStatus("", false);
+}
+
+async function loadPoseModel() {
+  if (poseLandmarker) return poseLandmarker;
+  const vision = await import(MEDIAPIPE_LIB);
+  const fileset = await vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM);
+  const options = function (delegate) {
+    return {
+      baseOptions: { modelAssetPath: POSE_MODEL, delegate: delegate },
+      runningMode: "VIDEO",
+      numPoses: 1
+    };
+  };
+  try {
+    poseLandmarker = await vision.PoseLandmarker.createFromOptions(fileset, options("GPU"));
+  } catch (error) {
+    // Some phones have no usable GPU in the browser: use the CPU instead
+    poseLandmarker = await vision.PoseLandmarker.createFromOptions(fileset, options("CPU"));
+  }
+  return poseLandmarker;
+}
+
+async function startCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setCamStatus("This browser cannot use the camera. Please answer the question after the break as usual.", false);
+    return;
+  }
+  btnCamStart.disabled = true;
+  try {
+    setCamStatus("Asking for camera permission…", false);
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    camVideo.srcObject = camStream;
+    $("cam-wrap").hidden = false;
+    await camVideo.play();
+
+    setCamStatus("Loading the move detector (first time only)…", false);
+    await loadPoseModel();
+
+    if (!camStream) return;   // the break ended while loading
+    btnCamStart.hidden = true;
+    btnCamStop.hidden = false;
+    holdCount = 0;
+    setCamStatus("Step back so your head and hands are in the picture, then raise both arms.", false);
+    camLoop = requestAnimationFrame(detectFrame);
+  } catch (error) {
+    stopCamera();
+    btnCamStart.disabled = false;
+    const denied = error && (error.name === "NotAllowedError" || error.name === "SecurityError");
+    setCamStatus(
+      denied
+        ? "Camera permission was not given. That's fine: answer the question after the break as usual."
+        : "The camera check is not available right now. Please answer the question after the break as usual.",
+      false
+    );
+  }
+}
+
+function detectFrame() {
+  if (!camStream || !poseLandmarker) return;
+  if (camVideo.readyState >= 2 && camVideo.currentTime !== lastVideoTime) {
+    lastVideoTime = camVideo.currentTime;
+    const result = poseLandmarker.detectForVideo(camVideo, performance.now());
+    const person = result && result.landmarks && result.landmarks[0];
+
+    if (logic.isArmsUp(person)) holdCount += 1;
+    else holdCount = 0;
+    camMeter.style.width = Math.min(100, (holdCount / HOLD_FRAMES) * 100) + "%";
+
+    if (!person) setCamStatus("I can't see you yet. Step back a little.", false);
+    else if (holdCount === 0) setCamStatus("I can see you. Now raise both arms above your head.", false);
+
+    if (holdCount >= HOLD_FRAMES) {
+      if (currentBreak) currentBreak.cameraChecked = true;
+      stopCamera();
+      btnCamStart.hidden = true;
+      setCamStatus("✅ Move detected! Great stretch.", true);
+      playBeep();
+      return;
+    }
+  }
+  camLoop = requestAnimationFrame(detectFrame);
+}
+
+// Turns the camera fully off (privacy and battery)
+function stopCamera() {
+  if (camLoop !== null) {
+    cancelAnimationFrame(camLoop);
+    camLoop = null;
+  }
+  if (camStream) {
+    camStream.getTracks().forEach(function (track) { track.stop(); });
+    camStream = null;
+  }
+  camVideo.srcObject = null;
+  $("cam-wrap").hidden = true;
+  btnCamStop.hidden = true;
+  lastVideoTime = -1;
+}
+
+/* ============================================================
    10. ENDING THE SESSION AND "YOUR BREAK EXPERIMENT"
    ============================================================ */
 
 function goToEndCheckIn() {
   stopCountdown();
+  stopCamera();
   guide = null;
   releaseWakeLock();
   endForm.reset();
@@ -828,6 +982,7 @@ function renderTimeline() {
       detail = info.text;
       row.className = info.type;
       focus.textContent = "Focus " + item.focus + "/5";
+      if (item.cameraChecked) detail += " · 📷 checked";
     } else {
       icon.textContent = "⏹️";
       detail = "Session ended during the break";
@@ -909,6 +1064,10 @@ function showResults() {
   $("stat-active").textContent = stats.movingBreaks;
 
   renderTimeline();
+  $("camera-ref").hidden = !session.camera;
+  $("camera-ref").textContent =
+    "📷 Camera check: " + stats.cameraChecked + " of " + stats.breaksTaken + " breaks taken were checked by the camera.";
+
   setBar("bar-moving", "val-moving", stats.averageFocusMoving);
   setBar("bar-seated", "val-seated", stats.averageFocusSeated);
 
@@ -1045,6 +1204,13 @@ clearErrorOnChange(endForm, endError);
 btnPauseFocus.addEventListener("click", function () { togglePause(btnPauseFocus, focusRingWrap); });
 btnPauseBreak.addEventListener("click", function () { togglePause(btnPauseBreak, null); });
 btnSkipStep.addEventListener("click", handleSkipStep);
+btnCamStart.addEventListener("click", startCamera);
+btnCamStop.addEventListener("click", function () {
+  stopCamera();
+  btnCamStart.hidden = false;
+  btnCamStart.disabled = false;
+  setCamStatus("Camera is off.", false);
+});
 
 $("btn-start-break").addEventListener("click", function () { startBreak(currentPlan); });
 $("btn-micro").addEventListener("click", function () { startBreak(logic.getMicroBreak(session.moves)); });
