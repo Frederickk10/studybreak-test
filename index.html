@@ -125,7 +125,7 @@
             <label class="option"><input type="radio" name="camera" value="no" checked><span>No, I'll answer myself</span></label>
             <label class="option"><input type="radio" name="camera" value="yes"><span>📷 Yes, use camera</span></label>
           </div>
-          <p class="hint">Optional. During breaks, the camera checks if you raise both arms. The video stays on your device: it is never recorded or uploaded.</p>
+          <p class="hint">Optional. During breaks, the camera checks moves such as raising your arms, standing up and walking away from your desk. The video stays on your device: it is never recorded or uploaded.</p>
         </fieldset>
 
         <fieldset>
@@ -232,12 +232,14 @@
 
       <div class="move-check" id="move-check" hidden>
         <p class="kicker">Camera check <span class="beta">Beta</span></p>
-        <p class="move-goal">🙌 Raise both arms above your head</p>
+        <p class="move-goal" id="cam-goal"></p>
         <div class="cam-wrap" id="cam-wrap" hidden>
           <video id="cam-video" playsinline muted autoplay></video>
+          <span class="cam-badge" id="cam-badge" hidden aria-hidden="true">✅</span>
           <div class="cam-meter"><span id="cam-meter-fill"></span></div>
         </div>
         <p class="cam-status" id="cam-status" role="status" aria-live="polite"></p>
+        <p class="hint" id="cam-count"></p>
         <div class="controls">
           <button type="button" class="btn btn-secondary" id="btn-cam-start">📷 Check my move</button>
           <button type="button" class="btn btn-quiet" id="btn-cam-stop" hidden>Turn camera off</button>

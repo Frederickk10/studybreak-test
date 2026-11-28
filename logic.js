@@ -20,7 +20,7 @@
  * - "seatedStretch" answer for seated-only users (counted as an active break)
  * - A separate tip when every break was skipped (v1 mixed it with "stayed seated")
  * - buildSummary() adds the v2 session numbers when they exist
- * - isArmsUp(): checks body landmarks from the optional camera check (beta)
+ * - Camera check (beta): getCameraCheck(), isArmsUp(), isStanding()
  */
 (function (root, factory) {
   const api = factory();
@@ -618,7 +618,10 @@
     "Arms up" = both wrists are visible AND both are higher than the nose
     (or, if the nose is not visible, higher than both shoulders).
   */
-  const LANDMARK = Object.freeze({ nose: 0, leftShoulder: 11, rightShoulder: 12, leftWrist: 15, rightWrist: 16 });
+  const LANDMARK = Object.freeze({
+    nose: 0, leftShoulder: 11, rightShoulder: 12, leftWrist: 15, rightWrist: 16,
+    leftHip: 23, rightHip: 24, leftKnee: 25, rightKnee: 26
+  });
 
   function isVisible(point) {
     return Boolean(point) &&
@@ -643,6 +646,57 @@
       line = Math.min(ls.y, rs.y);
     }
     return leftWrist.y < line && rightWrist.y < line;
+  }
+
+  /*
+    "Standing" = hips and knees are visible AND the knees are clearly
+    BELOW the hips. When you sit, your thighs are flat, so knees and hips
+    are at almost the same height in the picture.
+  */
+  function isStanding(landmarks) {
+    if (!Array.isArray(landmarks)) return false;
+    const points = ["leftShoulder", "rightShoulder", "leftHip", "rightHip", "leftKnee", "rightKnee"]
+      .map(name => landmarks[LANDMARK[name]]);
+    if (!points.every(isVisible)) return false;
+    const [ls, rs, lh, rh, lk, rk] = points;
+    const shoulderY = (ls.y + rs.y) / 2;
+    const hipY = (lh.y + rh.y) / 2;
+    const kneeY = (lk.y + rk.y) / 2;
+    const torso = hipY - shoulderY;
+    if (torso <= 0) return false;
+    return kneeY - hipY > 0.5 * torso;
+  }
+
+  /*
+    Which camera check fits each break step?
+      "armsUp"   - both hands above the head
+      "standing" - standing up (legs in view)
+      "away"     - left the desk (nobody in the picture for a moment)
+      null       - this step cannot be checked by the camera
+  */
+  const CAMERA_CHECKS = Object.freeze({
+    reach: "armsUp",
+    stand: "standing",
+    calves: "standing",
+    walk: "away",
+    room: "away",
+    stairs: "away",
+    water: "away",
+    recharge: "away"
+  });
+
+  const CAMERA_GOALS = Object.freeze({
+    armsUp: "🙌 Raise both arms above your head",
+    standing: "🧍 Stand up and step back so your legs are in view",
+    away: "🚶 Walk away from your desk for a moment"
+  });
+
+  function getCameraCheck(stepId) {
+    const type = CAMERA_CHECKS[stepId] || null;
+    return {
+      type,
+      goal: type ? CAMERA_GOALS[type] : "No camera check for this step. Just follow the card."
+    };
   }
 
   function v2SummaryLines(session) {
@@ -689,6 +743,8 @@
     PLACE_LABELS,
     DEADLINE_LABELS,
     FOCUS_MIN_LIMITS,
-    isArmsUp
+    isArmsUp,
+    isStanding,
+    getCameraCheck
   });
 });

@@ -143,6 +143,25 @@
   check("camera: one wrist down -> not arms up", () => equal(L.isArmsUp(pose(0.3, 0.1, 0.8, 0.9)), false));
   check("camera: wrists not visible -> not arms up", () => equal(L.isArmsUp(pose(0.3, 0.1, 0.1, 0.2)), false));
   check("camera: no person found -> not arms up", () => equal(L.isArmsUp(undefined), false));
+  function body(kneeY) {
+    const points = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 0.9 }));
+    points[11] = { x: 0.4, y: 0.30, visibility: 0.9 };
+    points[12] = { x: 0.6, y: 0.30, visibility: 0.9 };
+    points[23] = { x: 0.45, y: 0.55, visibility: 0.9 };
+    points[24] = { x: 0.55, y: 0.55, visibility: 0.9 };
+    points[25] = { x: 0.45, y: kneeY, visibility: 0.9 };
+    points[26] = { x: 0.55, y: kneeY, visibility: 0.9 };
+    return points;
+  }
+  check("camera: knees well below hips -> standing", () => equal(L.isStanding(body(0.80)), true));
+  check("camera: knees level with hips -> sitting", () => equal(L.isStanding(body(0.58)), false));
+  check("camera: legs not in view -> not standing", () => {
+    const b = body(0.80); b[25].visibility = 0.1;
+    equal(L.isStanding(b), false);
+  });
+  check("camera: each step gets the right check", () =>
+    equal([L.getCameraCheck("reach").type, L.getCameraCheck("stand").type, L.getCameraCheck("walk").type, L.getCameraCheck("eyes").type],
+      ["armsUp", "standing", "away", null]));
   check("camera: camera-checked breaks are counted", () =>
     equal(L.getBreakStats({ breaks: [{ prompted: true, taken: true, moved: "stand", focus: 4, cameraChecked: true }] }).cameraChecked, 1));
 

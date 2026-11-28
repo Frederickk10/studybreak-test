@@ -17,7 +17,8 @@
     - CityU Support panel that can be opened at any time
     - Optional "Keep screen on"
     - Test mode: add ?test to the link and 1 minute lasts 5 seconds
-    - Camera check (beta, optional): detects "arms up" during breaks
+    - Camera check (beta, optional): checks moves like arms up, standing
+      and walking away during the whole break
 
   How this file is organised:
     0. Connecting to logic.js and test mode
@@ -707,6 +708,7 @@ function updateGuide(elapsed) {
       dot.className = i < index ? "done" : i === index ? "current" : "";
     });
     btnSkipStep.disabled = index === guide.steps.length - 1;
+    if (session.camera) cameraStepChanged(index, step);
   }
 
   const stepLeft = Math.max(0, guide.ends[index] - position);
@@ -725,6 +727,10 @@ function showAfterBreak() {
   guide = null;
   stopCamera();
   $("cam-note").hidden = !(currentBreak && currentBreak.cameraChecked);
+  if (currentBreak && currentBreak.cameraChecked) {
+    $("cam-note").textContent = "📷 The camera checked " + currentBreak.cameraSteps +
+      (currentBreak.cameraSteps === 1 ? " move" : " moves") + " in this break. Nice work!";
+  }
   afterForm.reset();
   afterError.textContent = "";
   $("option-seated-stretch").hidden = session.moves !== "seated";
@@ -764,45 +770,86 @@ function handleGoalContinue() {
    9b. CAMERA CHECK (BETA, OPTIONAL)
 
    Uses Google's MediaPipe Pose Landmarker, a pre-trained machine
-   learning model that finds 33 body points (nose, shoulders, wrists...)
-   in each camera frame. It runs in the browser, on the device.
-   logic.isArmsUp() decides if both wrists are above the head.
-   The move counts when "arms up" is seen for HOLD_FRAMES frames in a row.
-   The library is only downloaded if the student uses the camera check.
+   learning model that finds 33 body points (nose, shoulders, wrists,
+   hips, knees...) in each camera frame. It runs in the browser, on the
+   device. The library is only downloaded if the student uses the check.
+
+   Once started, the camera stays on for the WHOLE break. Each step of
+   the guided break has its own check (from logic.getCameraCheck):
+     armsUp   - logic.isArmsUp() true for HOLD_FRAMES frames in a row
+     standing - logic.isStanding() true for HOLD_FRAMES frames in a row
+     away     - nobody in the picture for AWAY_FRAMES frames in a row
+   A ✅ appears for that step, the camera keeps running, and the next
+   step gets checked when the card changes.
+   The camera turns off when the break ends or when the student taps
+   "Turn camera off".
    ============================================================ */
 const MEDIAPIPE_VERSION = "0.10.35";
 const MEDIAPIPE_LIB = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MEDIAPIPE_VERSION + "/vision_bundle.mjs";
 const MEDIAPIPE_WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MEDIAPIPE_VERSION + "/wasm";
 const POSE_MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
-const HOLD_FRAMES = 10;   // about one third of a second at 30 frames per second
+const HOLD_FRAMES = 10;    // about one third of a second at 30 frames per second
+const AWAY_FRAMES = 45;    // about 1.5 seconds with nobody in the picture
 
 const camVideo = $("cam-video");
 const camStatus = $("cam-status");
+const camGoal = $("cam-goal");
 const camMeter = $("cam-meter-fill");
+const camBadge = $("cam-badge");
+const camCount = $("cam-count");
 const btnCamStart = $("btn-cam-start");
 const btnCamStop = $("btn-cam-stop");
 
-let poseLandmarker = null;   // loaded once, then reused
+let poseLandmarker = null;     // loaded once, then reused
 let camStream = null;
 let camLoop = null;
-let holdCount = 0;
+let camEverStarted = false;    // after the first time, the camera starts by itself
 let lastVideoTime = -1;
+let progressFrames = 0;
+let camStepIndex = -1;         // which break step is being checked
+let camCheck = { type: null, goal: "" };
+let stepsChecked = new Set();  // step numbers the camera has confirmed
 
 function setCamStatus(text, success) {
   camStatus.textContent = text;
   camStatus.classList.toggle("success", Boolean(success));
 }
 
+function updateCamCount() {
+  camCount.textContent = stepsChecked.size === 0
+    ? ""
+    : "Moves checked this break: " + stepsChecked.size;
+}
+
 // Called at the start of every guided break
 function resetMoveCheck() {
   stopCamera();
+  stepsChecked = new Set();
+  camStepIndex = -1;
   $("move-check").hidden = !session.camera;
   btnCamStart.hidden = false;
   btnCamStart.disabled = false;
-  btnCamStart.textContent = "📷 Check my move";
-  btnCamStop.hidden = true;
   camMeter.style.width = "0%";
-  setCamStatus("", false);
+  camBadge.hidden = true;
+  camGoal.textContent = "";
+  setCamStatus("Tap the button to check your moves with the camera.", false);
+  updateCamCount();
+  // If the camera was already used in an earlier break, start it again
+  if (session.camera && camEverStarted) startCamera();
+}
+
+// Called by the guided break whenever the step card changes
+function cameraStepChanged(index, step) {
+  camStepIndex = index;
+  camCheck = logic.getCameraCheck(step.id);
+  progressFrames = 0;
+  camMeter.style.width = "0%";
+  camGoal.textContent = camCheck.goal;
+  camBadge.hidden = !stepsChecked.has(index);
+  if (!camStream) return;
+  if (stepsChecked.has(index)) setCamStatus("✅ Done! Tap “Next step” when you are ready.", true);
+  else if (!camCheck.type) setCamStatus("The camera is on. It will check the next move it can see.", false);
+  else setCamStatus("Watching…", false);
 }
 
 async function loadPoseModel() {
@@ -826,6 +873,7 @@ async function loadPoseModel() {
 }
 
 async function startCamera() {
+  if (camStream) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     setCamStatus("This browser cannot use the camera. Please answer the question after the break as usual.", false);
     return;
@@ -833,25 +881,31 @@ async function startCamera() {
   btnCamStart.disabled = true;
   try {
     setCamStatus("Asking for camera permission…", false);
-    camStream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
       audio: false
     });
+    if (!guide) {                       // the break ended while we were asking
+      stream.getTracks().forEach(function (track) { track.stop(); });
+      return;
+    }
+    camStream = stream;
     camVideo.srcObject = camStream;
     $("cam-wrap").hidden = false;
     await camVideo.play();
 
     setCamStatus("Loading the move detector (first time only)…", false);
     await loadPoseModel();
+    if (!camStream) return;             // the break ended while loading
 
-    if (!camStream) return;   // the break ended while loading
+    camEverStarted = true;
     btnCamStart.hidden = true;
     btnCamStop.hidden = false;
-    holdCount = 0;
-    setCamStatus("Step back so your head and hands are in the picture, then raise both arms.", false);
+    if (guide && guide.index >= 0) cameraStepChanged(guide.index, guide.steps[guide.index]);
     camLoop = requestAnimationFrame(detectFrame);
   } catch (error) {
     stopCamera();
+    btnCamStart.hidden = false;
     btnCamStart.disabled = false;
     const denied = error && (error.name === "NotAllowedError" || error.name === "SecurityError");
     setCamStatus(
@@ -863,6 +917,19 @@ async function startCamera() {
   }
 }
 
+function markStepChecked() {
+  stepsChecked.add(camStepIndex);
+  if (currentBreak) {
+    currentBreak.cameraChecked = true;
+    currentBreak.cameraSteps = stepsChecked.size;
+  }
+  camMeter.style.width = "100%";
+  camBadge.hidden = false;
+  setCamStatus("✅ Move detected! Tap “Next step” when you are ready.", true);
+  updateCamCount();
+  if (navigator.vibrate) navigator.vibrate(150);
+}
+
 function detectFrame() {
   if (!camStream || !poseLandmarker) return;
   if (camVideo.readyState >= 2 && camVideo.currentTime !== lastVideoTime) {
@@ -870,20 +937,24 @@ function detectFrame() {
     const result = poseLandmarker.detectForVideo(camVideo, performance.now());
     const person = result && result.landmarks && result.landmarks[0];
 
-    if (logic.isArmsUp(person)) holdCount += 1;
-    else holdCount = 0;
-    camMeter.style.width = Math.min(100, (holdCount / HOLD_FRAMES) * 100) + "%";
+    const done = stepsChecked.has(camStepIndex);
+    if (!done && camCheck.type) {
+      let ok = false;
+      if (camCheck.type === "armsUp") ok = logic.isArmsUp(person);
+      else if (camCheck.type === "standing") ok = logic.isStanding(person);
+      else if (camCheck.type === "away") ok = !person;
 
-    if (!person) setCamStatus("I can't see you yet. Step back a little.", false);
-    else if (holdCount === 0) setCamStatus("I can see you. Now raise both arms above your head.", false);
+      progressFrames = ok ? progressFrames + 1 : 0;
+      const needed = camCheck.type === "away" ? AWAY_FRAMES : HOLD_FRAMES;
+      camMeter.style.width = Math.min(100, (progressFrames / needed) * 100) + "%";
 
-    if (holdCount >= HOLD_FRAMES) {
-      if (currentBreak) currentBreak.cameraChecked = true;
-      stopCamera();
-      btnCamStart.hidden = true;
-      setCamStatus("✅ Move detected! Great stretch.", true);
-      playBeep();
-      return;
+      if (progressFrames >= needed) {
+        markStepChecked();
+      } else if (camCheck.type !== "away") {
+        setCamStatus(person ? "I can see you. Now do the move." : "I can't see you yet. Step back a little.", false);
+      } else {
+        setCamStatus(person ? "I can still see you. Walk away from your desk." : "Keep going…", false);
+      }
     }
   }
   camLoop = requestAnimationFrame(detectFrame);
@@ -1207,6 +1278,7 @@ btnSkipStep.addEventListener("click", handleSkipStep);
 btnCamStart.addEventListener("click", startCamera);
 btnCamStop.addEventListener("click", function () {
   stopCamera();
+  camEverStarted = false;   // the student turned it off, so don't restart it by itself
   btnCamStart.hidden = false;
   btnCamStart.disabled = false;
   setCamStatus("Camera is off.", false);
