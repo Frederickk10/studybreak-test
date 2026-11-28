@@ -28,7 +28,7 @@ Version 1 was tested in a pilot with 13 CityU students. Version 2 was built from
 | Session summary often showed "N/A" | "Your break experiment" results screen |
 | 12/13 testers did not know at least one CityU service | CityU Support panel, available at any time, with tap-to-call |
 | Team walkthrough: the beep was easy to miss | Three louder beeps + vibration, optional "Keep screen on" |
-| "Did you move?" was self-reported only (a limitation of the pilot and of Luo et al.) | Optional camera check (beta): a pre-trained pose model stays on during the break, draws the body points it finds as a stick figure, and checks moves such as arms up, standing up and walking away, on the device |
+| "Did you move?" was self-reported only (a limitation of the pilot and of Luo et al.) | Optional camera check (beta): a pre-trained pose model stays on during the break, draws the body points it finds as a stick figure, and checks every break step (arms up, standing, walking away, head tilt, shoulder shrugs, twist, looking away, sitting still, hand and ankle movement), on the device |
 | Breaks need the student to keep looking at the screen | Optional voice guide that reads each step aloud (Web Speech API, built into the browser) |
 
 ## Files

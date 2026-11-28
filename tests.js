@@ -159,9 +159,31 @@
     const b = body(0.80); b[25].visibility = 0.1;
     equal(L.isStanding(b), false);
   });
-  check("camera: each step gets the right check", () =>
-    equal([L.getCameraCheck("reach").type, L.getCameraCheck("stand").type, L.getCameraCheck("walk").type, L.getCameraCheck("eyes").type],
-      ["armsUp", "standing", "away", null]));
+  check("camera: every break step has a camera check", () => {
+    const ids = ["stand", "shoulders", "reach", "neck", "eyes", "water", "walk", "stairs", "room", "calves", "breathe", "wrists", "ankles", "twist", "recharge"];
+    equal(ids.filter((id) => L.getCameraCheck(id).type === null), []);
+  });
+  function face(leftEarY, rightEarY, noseX) {
+    const points = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 0.9 }));
+    points[0] = { x: noseX, y: 0.30, visibility: 0.9 };
+    points[7] = { x: 0.40, y: leftEarY, visibility: 0.9 };
+    points[8] = { x: 0.60, y: rightEarY, visibility: 0.9 };
+    points[11] = { x: 0.35, y: 0.55, visibility: 0.9 };
+    points[12] = { x: 0.65, y: 0.55, visibility: 0.9 };
+    return points;
+  }
+  check("camera: straight head -> tilt about 0", () => equal(Math.abs(L.headTilt(face(0.3, 0.3, 0.5))) < 0.05, true));
+  check("camera: tilted head -> clear tilt", () => equal(Math.abs(L.headTilt(face(0.25, 0.36, 0.5))) > 0.3, true));
+  check("camera: nose to the side -> head turned", () => equal(L.headTurn(face(0.3, 0.3, 0.62)) > 0.35, true));
+  check("camera: shoulders lifted -> smaller shrug gap", () => {
+    const relaxed = face(0.3, 0.3, 0.5);
+    const lifted = face(0.3, 0.3, 0.5); lifted[11].y = 0.45; lifted[12].y = 0.45;
+    equal(L.shrugGap(lifted) < L.shrugGap(relaxed), true);
+  });
+  check("camera: movement between frames is measured", () => {
+    const a = face(0.3, 0.3, 0.5); const b = face(0.3, 0.3, 0.5); b[0] = { x: 0.6, y: 0.3, visibility: 0.9 };
+    equal(L.movement(a, b, ["nose"]) > 0.09, true);
+  });
   check("camera: camera-checked breaks are counted", () =>
     equal(L.getBreakStats({ breaks: [{ prompted: true, taken: true, moved: "stand", focus: 4, cameraChecked: true }] }).cameraChecked, 1));
 

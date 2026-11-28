@@ -619,8 +619,8 @@
     (or, if the nose is not visible, higher than both shoulders).
   */
   const LANDMARK = Object.freeze({
-    nose: 0, leftShoulder: 11, rightShoulder: 12, leftWrist: 15, rightWrist: 16,
-    leftHip: 23, rightHip: 24, leftKnee: 25, rightKnee: 26
+    nose: 0, leftEar: 7, rightEar: 8, leftShoulder: 11, rightShoulder: 12, leftWrist: 15, rightWrist: 16,
+    leftHip: 23, rightHip: 24, leftKnee: 25, rightKnee: 26, leftAnkle: 27, rightAnkle: 28
   });
 
   function isVisible(point) {
@@ -668,11 +668,88 @@
   }
 
   /*
+    Measurements used by the camera checks. Each one turns the body
+    points into ONE number, so app.js can compare it over time.
+    They return null when the needed points are not visible.
+  */
+  function point(landmarks, name) {
+    const p = Array.isArray(landmarks) ? landmarks[LANDMARK[name]] : null;
+    return isVisible(p) ? p : null;
+  }
+
+  // Average height of the two shoulders (smaller = higher in the picture)
+  function shoulderHeight(landmarks) {
+    const ls = point(landmarks, "leftShoulder");
+    const rs = point(landmarks, "rightShoulder");
+    return ls && rs ? (ls.y + rs.y) / 2 : null;
+  }
+
+  // Distance between the shoulders (smaller when the body is turned)
+  function shoulderWidth(landmarks) {
+    const ls = point(landmarks, "leftShoulder");
+    const rs = point(landmarks, "rightShoulder");
+    return ls && rs ? Math.hypot(ls.x - rs.x, ls.y - rs.y) : null;
+  }
+
+  // Head tilt: how much higher one ear is than the other.
+  // Positive = tilted one way, negative = the other way, about 0 = straight.
+  function headTilt(landmarks) {
+    const le = point(landmarks, "leftEar");
+    const re = point(landmarks, "rightEar");
+    if (!le || !re) return null;
+    const dx = Math.abs(le.x - re.x);
+    return dx < 0.01 ? null : (le.y - re.y) / dx;
+  }
+
+  // Head turn: how far the nose is from the middle of the two ears.
+  // About 0 = facing the camera; bigger = looking to the side.
+  function headTurn(landmarks) {
+    const nose = point(landmarks, "nose");
+    const le = point(landmarks, "leftEar");
+    const re = point(landmarks, "rightEar");
+    if (!nose) return null;
+    if (!le || !re) return 1;                // one ear hidden = head turned a lot
+    const width = Math.abs(le.x - re.x);
+    return width < 0.01 ? 1 : Math.abs(nose.x - (le.x + re.x) / 2) / width;
+  }
+
+  // Shrug: gap between the nose and the shoulders, divided by shoulder width.
+  // It gets SMALLER when the shoulders are raised.
+  function shrugGap(landmarks) {
+    const nose = point(landmarks, "nose");
+    const height = shoulderHeight(landmarks);
+    const width = shoulderWidth(landmarks);
+    return nose && height !== null && width ? (height - nose.y) / width : null;
+  }
+
+  // How far a set of body points moved between two frames (average)
+  function movement(previous, current, names) {
+    if (!previous || !current) return null;
+    let total = 0;
+    let count = 0;
+    names.forEach(name => {
+      const a = point(previous, name);
+      const b = point(current, name);
+      if (a && b) {
+        total += Math.hypot(a.x - b.x, a.y - b.y);
+        count += 1;
+      }
+    });
+    return count === 0 ? null : total / count;
+  }
+
+  /*
     Which camera check fits each break step?
-      "armsUp"   - both hands above the head
-      "standing" - standing up (legs in view)
-      "away"     - left the desk (nobody in the picture for a moment)
-      null       - this step cannot be checked by the camera
+      armsUp    - both hands above the head (Reach up)
+      standing  - standing up (Stand up, Calf raises)
+      away      - left the desk (Walk, Stairs, Water, Room, Recharge)
+      tilt      - head tilted to one side, then the other (Neck stretch)
+      shrug     - shoulders lifted and lowered 3 times (Shoulder rolls)
+      twist     - body turned and back 2 times (Seated twist)
+      lookAway  - head turned away from the screen (Eye rest)
+      still     - sitting still and calm for a few seconds (Slow breathing)
+      hands     - wrists and hands moving (Wrists and hands)
+      feet      - ankles in view and moving (Ankle circles)
   */
   const CAMERA_CHECKS = Object.freeze({
     reach: "armsUp",
@@ -682,13 +759,27 @@
     room: "away",
     stairs: "away",
     water: "away",
-    recharge: "away"
+    recharge: "away",
+    neck: "tilt",
+    shoulders: "shrug",
+    twist: "twist",
+    eyes: "lookAway",
+    breathe: "still",
+    wrists: "hands",
+    ankles: "feet"
   });
 
   const CAMERA_GOALS = Object.freeze({
     armsUp: "🙌 Raise both arms above your head",
-    standing: "🧍 Stand up and step back so your legs are in view",
-    away: "🚶 Walk away from your desk for a moment"
+    standing: "🧍 Stand up (step back so your body is in view)",
+    away: "🚶 Walk away from your desk for a moment",
+    tilt: "😌 Tilt your head to one side, then the other",
+    shrug: "🙆 Lift your shoulders up to your ears and down, 3 times",
+    twist: "🔄 Turn your upper body to the side and back, 2 times",
+    lookAway: "👀 Turn your head and look far away from the screen",
+    still: "🌬️ Sit still and breathe slowly",
+    hands: "✋ Move and stretch your hands in front of the camera",
+    feet: "🦵 Point the camera at your feet and circle your ankles"
   });
 
   function getCameraCheck(stepId) {
@@ -745,6 +836,12 @@
     FOCUS_MIN_LIMITS,
     isArmsUp,
     isStanding,
-    getCameraCheck
+    getCameraCheck,
+    shoulderHeight,
+    shoulderWidth,
+    headTilt,
+    headTurn,
+    shrugGap,
+    movement
   });
 });

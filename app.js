@@ -778,11 +778,11 @@ function handleGoalContinue() {
    hips, knees...) in each camera frame. It runs in the browser, on the
    device. The library is only downloaded if the student uses the check.
 
-   Once started, the camera stays on for the WHOLE break. Each step of
-   the guided break has its own check (from logic.getCameraCheck):
-     armsUp   - logic.isArmsUp() true for HOLD_FRAMES frames in a row
-     standing - logic.isStanding() true for HOLD_FRAMES frames in a row
-     away     - nobody in the picture for AWAY_FRAMES frames in a row
+   Once started, the camera stays on for the WHOLE break. Every step of
+   the guided break has its own check (logic.getCameraCheck), for example
+   arms up, standing, walking away, head tilt, shoulder shrugs, a twist,
+   looking away from the screen, sitting still, or hands/feet moving.
+   makeChecker() below turns each kind of check into a small function.
    A ✅ appears for that step, the camera keeps running, and the next
    step gets checked when the card changes.
    The camera turns off when the break ends or when the student taps
@@ -812,6 +812,7 @@ let lastVideoTime = -1;
 let progressFrames = 0;
 let camStepIndex = -1;         // which break step is being checked
 let camCheck = { type: null, goal: "" };
+let camChecker = null;          // function from makeChecker() for this step
 let stepsChecked = new Set();  // step numbers the camera has confirmed
 
 function setCamStatus(text, success) {
@@ -846,6 +847,7 @@ function resetMoveCheck() {
 function cameraStepChanged(index, step) {
   camStepIndex = index;
   camCheck = logic.getCameraCheck(step.id);
+  camChecker = camCheck.type ? makeChecker(camCheck.type) : null;
   progressFrames = 0;
   camMeter.style.width = "0%";
   camGoal.textContent = camCheck.goal;
@@ -944,30 +946,151 @@ function detectFrame() {
 
     const done = stepsChecked.has(camStepIndex);
     let good = done;
-    if (!done && camCheck.type) {
-      let ok = false;
-      if (camCheck.type === "armsUp") ok = logic.isArmsUp(person);
-      else if (camCheck.type === "standing") ok = logic.isStanding(person);
-      else if (camCheck.type === "away") ok = !person;
-
-      progressFrames = ok ? progressFrames + 1 : 0;
-      good = ok;
-      const needed = camCheck.type === "away" ? AWAY_FRAMES : HOLD_FRAMES;
-      camMeter.style.width = Math.min(100, (progressFrames / needed) * 100) + "%";
-
-      if (progressFrames >= needed) {
-        markStepChecked();
-      } else if (camCheck.type !== "away") {
-        setCamStatus(person ? "I can see you. Now do the move." : "I can't see you yet. Step back a little.", false);
-      } else {
-        setCamStatus(person ? "I can still see you. Walk away from your desk." : "Keep going…", false);
-      }
+    if (!done && camChecker) {
+      const answer = camChecker(person);
+      good = answer.good;
+      camMeter.style.width = Math.round(answer.progress * 100) + "%";
+      if (answer.done) markStepChecked();
+      else setCamStatus(answer.hint, false);
     }
     drawSkeleton(person, good);
   }
   camLoop = requestAnimationFrame(detectFrame);
 }
 
+
+/* ---------- One "checker" per kind of move ----------
+   makeChecker(type) returns a function that gets the body points of
+   each new camera frame and answers:
+     { done: true/false, progress: 0 to 1, good: true/false, hint: "..." }
+   Many checks first measure a "baseline" (how you look at the start of
+   the step) and then look for a clear change from it. */
+const BASELINE_FRAMES = 8;
+
+function makeChecker(type) {
+  const state = { hold: 0, samples: [], prev: null, up: false, reps: 0, sideA: 0, sideB: 0, sides: new Set(), travel: 0, rising: false };
+
+  // Average of the first few values = the starting position
+  function baseline(value) {
+    if (value === null) return null;
+    if (state.samples.length < BASELINE_FRAMES) {
+      state.samples.push(value);
+      return null;
+    }
+    return state.samples.reduce(function (a, b) { return a + b; }, 0) / state.samples.length;
+  }
+
+  // "Hold it" checks: the move must be seen for `needed` frames in a row
+  function hold(ok, needed, hint) {
+    state.hold = ok ? state.hold + 1 : 0;
+    return { done: state.hold >= needed, progress: Math.min(1, state.hold / needed), good: ok, hint: hint };
+  }
+
+  // "Repeat it" checks: count how many times the value goes past `enter`
+  // and comes back past `leave` (for example shoulders up, then down)
+  function repeat(value, base, enter, leave, needed, hint) {
+    if (value === null || base === null) {
+      return { done: false, progress: state.reps / needed, good: false, hint: hint };
+    }
+    if (!state.up && value < base * enter) state.up = true;
+    if (state.up && value > base * leave) {
+      state.up = false;
+      state.reps += 1;
+    }
+    return {
+      done: state.reps >= needed,
+      progress: Math.min(1, (state.reps + (state.up ? 0.5 : 0)) / needed),
+      good: state.up,
+      hint: hint + " (" + state.reps + " of " + needed + ")"
+    };
+  }
+
+  // "Keep moving" checks: add up how far some body points travel
+  function travel(person, names, needed, hidden, hint) {
+    const moved = logic.movement(state.prev, person, names);
+    if (person) state.prev = person;
+    if (moved === null) return { done: false, progress: Math.min(1, state.travel / needed), good: false, hint: hidden };
+    const isMoving = moved > 0.006;
+    if (isMoving) state.travel += moved;
+    return { done: state.travel >= needed, progress: Math.min(1, state.travel / needed), good: isMoving, hint: hint };
+  }
+
+  const notSeen = "I can't see you yet. Move so your head and shoulders are in the picture.";
+
+  return function check(person) {
+    switch (type) {
+      case "armsUp":
+        return hold(logic.isArmsUp(person), HOLD_FRAMES, person ? "I can see you. Now raise both arms above your head." : notSeen);
+
+      case "standing": {
+        // Standing = legs in view and straight, OR the shoulders moved
+        // clearly higher than when the step started (you stood up),
+        // OR you rose up and out of the top of the picture.
+        const height = logic.shoulderHeight(person);
+        const base = baseline(height);
+        const risen = base !== null && height !== null && height < base - 0.15;
+        if (base !== null && height !== null) state.rising = height < base - 0.06;
+        const leftTop = !person && state.rising;
+        return hold(logic.isStanding(person) || risen || leftTop, HOLD_FRAMES,
+          person ? "Stand up now." : notSeen);
+      }
+
+      case "away":
+        return hold(!person, AWAY_FRAMES,
+          person ? "I can still see you. Walk away from your desk." : "Keep going…");
+
+      case "tilt": {
+        const tilt = logic.headTilt(person);
+        state.sideA = tilt !== null && tilt > 0.3 ? state.sideA + 1 : 0;
+        state.sideB = tilt !== null && tilt < -0.3 ? state.sideB + 1 : 0;
+        if (state.sideA >= 6) state.sides.add("A");
+        if (state.sideB >= 6) state.sides.add("B");
+        const hint = tilt === null ? notSeen
+          : state.sides.size === 0 ? "Tilt your head towards one shoulder."
+          : "Good! Now tilt to the other side.";
+        return { done: state.sides.size === 2, progress: state.sides.size / 2, good: state.sideA > 0 || state.sideB > 0, hint: hint };
+      }
+
+      case "shrug": {
+        const gap = logic.shrugGap(person);
+        const base = baseline(gap);
+        if (base === null) return { done: false, progress: 0, good: false, hint: person ? "Hold still for a second…" : notSeen };
+        return repeat(gap, base, 0.8, 0.92, 3, "Shoulders up to your ears… and down");
+      }
+
+      case "twist": {
+        const width = logic.shoulderWidth(person);
+        const base = baseline(width);
+        if (base === null) return { done: false, progress: 0, good: false, hint: person ? "Sit tall facing the camera…" : notSeen };
+        return repeat(width, base, 0.75, 0.9, 2, "Turn to the side… and back");
+      }
+
+      case "lookAway": {
+        const turn = logic.headTurn(person);
+        return hold(turn !== null && turn > 0.35, 45,
+          person ? "Turn your head and look at something far away." : notSeen);
+      }
+
+      case "still": {
+        const moved = logic.movement(state.prev, person, ["nose", "leftShoulder", "rightShoulder"]);
+        if (person) state.prev = person;
+        return hold(person !== undefined && person !== null && moved !== null && moved < 0.01, 60,
+          person ? "Sit still and breathe in… and out…" : notSeen);
+      }
+
+      case "hands":
+        return travel(person, ["leftWrist", "rightWrist"], 0.8,
+          "Hold your hands up where the camera can see them.", "Keep moving your wrists and hands.");
+
+      case "feet":
+        return travel(person, ["leftAnkle", "rightAnkle"], 0.5,
+          "I can't see your feet. Point the camera at your feet.", "Keep circling your ankles.");
+
+      default:
+        return { done: false, progress: 0, good: false, hint: "" };
+    }
+  };
+}
 
 /* ---------- Body "skeleton" drawn over the camera picture ----------
    Shows the student which body points the AI model found.
@@ -1010,7 +1133,7 @@ function drawSkeleton(person, good) {
   });
 
   camCtx.fillStyle = good ? "#7CFC00" : "#c9e3a3";
-  [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].forEach(function (index) {
+  [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].forEach(function (index) {
     const point = person[index];
     if (!seen(point)) return;
     camCtx.beginPath();
