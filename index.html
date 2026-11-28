@@ -230,12 +230,20 @@
 
       <ol class="step-dots" id="step-dots" aria-hidden="true"></ol>
 
+      <label class="toggle voice-toggle" id="voice-guide-wrap" hidden>
+        <input type="checkbox" id="voice-guide">
+        <span>🔊 Read the steps aloud</span>
+      </label>
+
       <div class="move-check" id="move-check" hidden>
         <p class="kicker">Camera check <span class="beta">Beta</span></p>
         <p class="move-goal" id="cam-goal"></p>
         <div class="cam-wrap" id="cam-wrap" hidden>
-          <video id="cam-video" playsinline muted autoplay></video>
-          <span class="cam-badge" id="cam-badge" hidden aria-hidden="true">✅</span>
+          <div class="cam-frame">
+            <video id="cam-video" playsinline muted autoplay></video>
+            <canvas class="cam-canvas" id="cam-canvas" aria-hidden="true"></canvas>
+            <span class="cam-badge" id="cam-badge" hidden aria-hidden="true">✅</span>
+          </div>
           <div class="cam-meter"><span id="cam-meter-fill"></span></div>
         </div>
         <p class="cam-status" id="cam-status" role="status" aria-live="polite"></p>

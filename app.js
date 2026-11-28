@@ -18,7 +18,9 @@
     - Optional "Keep screen on"
     - Test mode: add ?test to the link and 1 minute lasts 5 seconds
     - Camera check (beta, optional): checks moves like arms up, standing
-      and walking away during the whole break
+      and walking away during the whole break, and draws the body
+      "skeleton" the AI sees on top of the camera picture
+    - Voice guide (optional): reads each break step aloud
 
   How this file is organised:
     0. Connecting to logic.js and test mode
@@ -709,6 +711,7 @@ function updateGuide(elapsed) {
     });
     btnSkipStep.disabled = index === guide.steps.length - 1;
     if (session.camera) cameraStepChanged(index, step);
+    speakStep(step, index, guide.steps.length);
   }
 
   const stepLeft = Math.max(0, guide.ends[index] - position);
@@ -725,6 +728,7 @@ function handleSkipStep() {
 // Step 5: break is over, so ask the two after-break questions
 function showAfterBreak() {
   guide = null;
+  stopSpeaking();
   stopCamera();
   $("cam-note").hidden = !(currentBreak && currentBreak.cameraChecked);
   if (currentBreak && currentBreak.cameraChecked) {
@@ -928,6 +932,7 @@ function markStepChecked() {
   setCamStatus("✅ Move detected! Tap “Next step” when you are ready.", true);
   updateCamCount();
   if (navigator.vibrate) navigator.vibrate(150);
+  speak("Move detected. Nice!");
 }
 
 function detectFrame() {
@@ -938,6 +943,7 @@ function detectFrame() {
     const person = result && result.landmarks && result.landmarks[0];
 
     const done = stepsChecked.has(camStepIndex);
+    let good = done;
     if (!done && camCheck.type) {
       let ok = false;
       if (camCheck.type === "armsUp") ok = logic.isArmsUp(person);
@@ -945,6 +951,7 @@ function detectFrame() {
       else if (camCheck.type === "away") ok = !person;
 
       progressFrames = ok ? progressFrames + 1 : 0;
+      good = ok;
       const needed = camCheck.type === "away" ? AWAY_FRAMES : HOLD_FRAMES;
       camMeter.style.width = Math.min(100, (progressFrames / needed) * 100) + "%";
 
@@ -956,12 +963,69 @@ function detectFrame() {
         setCamStatus(person ? "I can still see you. Walk away from your desk." : "Keep going…", false);
       }
     }
+    drawSkeleton(person, good);
   }
   camLoop = requestAnimationFrame(detectFrame);
 }
 
+
+/* ---------- Body "skeleton" drawn over the camera picture ----------
+   Shows the student which body points the AI model found.
+   Lines join the points like a stick figure. Green = the move is right. */
+const camCanvas = $("cam-canvas");
+const camCtx = camCanvas.getContext ? camCanvas.getContext("2d") : null;
+
+// Pairs of landmark numbers to join with a line
+const BONES = [
+  [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],   // shoulders and arms
+  [11, 23], [12, 24], [23, 24],                       // body
+  [23, 25], [25, 27], [24, 26], [26, 28]              // legs
+];
+
+function drawSkeleton(person, good) {
+  if (!camCtx) return;
+  const width = camVideo.videoWidth || 640;
+  const height = camVideo.videoHeight || 480;
+  if (camCanvas.width !== width) camCanvas.width = width;
+  if (camCanvas.height !== height) camCanvas.height = height;
+  camCtx.clearRect(0, 0, width, height);
+  if (!person) return;
+
+  const seen = (point) => point && (point.visibility === undefined || point.visibility >= 0.5);
+  const colour = good ? "#7CFC00" : "#ffffff";
+  camCtx.lineWidth = Math.max(4, width / 120);
+  camCtx.lineCap = "round";
+  camCtx.strokeStyle = colour;
+  camCtx.shadowColor = "rgba(0, 0, 0, 0.6)";
+  camCtx.shadowBlur = 6;
+
+  BONES.forEach(function (bone) {
+    const a = person[bone[0]];
+    const b = person[bone[1]];
+    if (!seen(a) || !seen(b)) return;
+    camCtx.beginPath();
+    camCtx.moveTo(a.x * width, a.y * height);
+    camCtx.lineTo(b.x * width, b.y * height);
+    camCtx.stroke();
+  });
+
+  camCtx.fillStyle = good ? "#7CFC00" : "#c9e3a3";
+  [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].forEach(function (index) {
+    const point = person[index];
+    if (!seen(point)) return;
+    camCtx.beginPath();
+    camCtx.arc(point.x * width, point.y * height, Math.max(5, width / 90), 0, 2 * Math.PI);
+    camCtx.fill();
+  });
+}
+
+function clearSkeleton() {
+  if (camCtx) camCtx.clearRect(0, 0, camCanvas.width, camCanvas.height);
+}
+
 // Turns the camera fully off (privacy and battery)
 function stopCamera() {
+  clearSkeleton();
   if (camLoop !== null) {
     cancelAnimationFrame(camLoop);
     camLoop = null;
@@ -977,11 +1041,42 @@ function stopCamera() {
 }
 
 /* ============================================================
+   9c. VOICE GUIDE (OPTIONAL)
+   Reads each break step aloud with the browser's built-in
+   speech (Web Speech API), so students can move without
+   looking at the screen. Nothing is downloaded or sent anywhere.
+   ============================================================ */
+const voiceToggle = $("voice-guide");
+const voiceSupported = "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
+
+function speak(text) {
+  if (!voiceSupported || !voiceToggle.checked) return;
+  try {
+    window.speechSynthesis.cancel();          // stop the previous sentence
+    const sentence = new SpeechSynthesisUtterance(text);
+    sentence.lang = "en-US";
+    sentence.rate = 0.95;
+    window.speechSynthesis.speak(sentence);
+  } catch (error) {
+    // Speech is optional: ignore errors
+  }
+}
+
+function speakStep(step, index, total) {
+  speak("Step " + (index + 1) + " of " + total + ". " + step.title + ". " + step.text);
+}
+
+function stopSpeaking() {
+  if (voiceSupported) window.speechSynthesis.cancel();
+}
+
+/* ============================================================
    10. ENDING THE SESSION AND "YOUR BREAK EXPERIMENT"
    ============================================================ */
 
 function goToEndCheckIn() {
   stopCountdown();
+  stopSpeaking();
   stopCamera();
   guide = null;
   releaseWakeLock();
@@ -1313,6 +1408,18 @@ if ("wakeLock" in navigator) {
   $("keep-awake").addEventListener("change", function (event) {
     if (event.target.checked) requestWakeLock();
     else releaseWakeLock();
+  });
+}
+
+// Voice guide switch (only shown if the browser can speak)
+if (voiceSupported) {
+  $("voice-guide-wrap").hidden = false;
+  voiceToggle.addEventListener("change", function () {
+    if (voiceToggle.checked && guide && guide.index >= 0) {
+      speakStep(guide.steps[guide.index], guide.index, guide.steps.length);
+    } else {
+      stopSpeaking();
+    }
   });
 }
 
